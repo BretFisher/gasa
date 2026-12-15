@@ -48,11 +48,25 @@ docker run --rm ghcr.io/bretfisher/gasa:latest run bretfisher/gasa
 docker run --rm -e GITHUB_TOKEN ghcr.io/bretfisher/gasa:latest run myorg/myrepo
 ```
 
-Pin a version with a tag like `ghcr.io/bretfisher/gasa:v0.3.0` instead of `latest`.
+Pin a version with a tag like `ghcr.io/bretfisher/gasa:0.3.0` (or a major like `v0`) instead of `latest`.
 
 ### Pre-built binary download
 
 Download a release archive for your OS/arch from the [Releases page](https://github.com/bretfisher/gasa/releases/latest), extract it, and move `gasa` onto your `PATH`.
+
+### Verify release provenance
+
+Releases after v0.5.0 carry [GitHub artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) for every release archive and the container image. An attestation proves the file was built by this repository's `release` workflow from a specific commit. Verify with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+# a downloaded release archive
+gh attestation verify gasa_0.6.0_darwin_arm64.tar.gz --repo bretfisher/gasa
+
+# the container image
+gh attestation verify oci://ghcr.io/bretfisher/gasa:0.6.0 --repo bretfisher/gasa
+```
+
+Add `--signer-workflow bretfisher/gasa/.github/workflows/release.yml` to also require that the release workflow, and no other workflow in the repository, made the attestation.
 
 ### Build from source
 
