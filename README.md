@@ -48,7 +48,7 @@ docker run --rm ghcr.io/bretfisher/gasa:latest run bretfisher/gasa
 docker run --rm -e GITHUB_TOKEN ghcr.io/bretfisher/gasa:latest run myorg/myrepo
 ```
 
-Pin a version with a tag like `ghcr.io/bretfisher/gasa:v0.3.0` instead of `latest`.
+Pin a version with a tag like `ghcr.io/bretfisher/gasa:0.3.0` (or a major like `v0`) instead of `latest`.
 
 ### Pre-built binary download
 
