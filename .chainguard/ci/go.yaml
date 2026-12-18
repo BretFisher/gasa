@@ -1,0 +1,64 @@
+# Go build and test. needs and outputs/inputs only link checks in the same
+# file, so the vet -> build -> smoke chain lives together here.
+version: 1
+
+checks:
+  vet:
+    description: go vet, fast first gate.
+    cmd: go vet ./...
+    trigger: [presubmit, postsubmit] # build needs it, and build runs after merge too
+    when:
+      changed: ["**/*.go", go.mod, go.sum]
+    timeout: 5m
+    network:
+      egress: [proxy.golang.org, sum.golang.org]
+      policy: destroy
+
+  test:
+    description: Unit tests with the race detector and shuffled order, on both CPU types.
+    cmd: go test -race -shuffle=on ./...
+    trigger: [presubmit, postsubmit] # postsubmit keeps main's test cache warm
+    when:
+      changed: ["**/*.go", go.mod, go.sum]
+    timeout: 15m
+    foreach: # one microVM per entry, reported as one check
+      - name: amd64
+        resources: medium-amd64
+      - name: arm64
+        resources: medium-arm64
+    network:
+      egress: [proxy.golang.org, sum.golang.org]
+      policy: destroy
+
+  build:
+    description: Build the CLI binary and hand it to the smoke check.
+    needs: [vet]
+    trigger: [presubmit, postsubmit] # also rebuild main after each merge
+    when:
+      changed: ["**/*.go", go.mod, go.sum]
+    resources: medium-amd64 # pin the arch so smoke can run this binary
+    steps:
+      - name: go-build
+        cmd: go build -o bin/gasa .
+    outputs:
+      gasa-bin:
+        path: bin
+    timeout: 10m
+    network:
+      egress: [proxy.golang.org, sum.golang.org]
+      policy: destroy
+
+  smoke:
+    description: Run the built binary in a fresh VM with no network at all.
+    needs: [build]
+    when:
+      changed: ["**/*.go", go.mod, go.sum]
+    inputs:
+      - path: bin
+        from: { check: build, output: gasa-bin }
+    steps:
+      - name: help
+        cmd: bin/gasa --help
+    resources: medium-amd64 # same arch as build
+    timeout: 2m
+    # no network key: this VM can't reach anything

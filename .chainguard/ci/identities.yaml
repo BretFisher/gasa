@@ -5,17 +5,17 @@ version: 1
 trust:
   groups:
     maintainers:
-      github: {user: {BretFisher: 792287}}
+      github: { user: { BretFisher: 792287 } }
     bots:
-      github: {app: {dependabot: 49699333}}
+      github: { app: { dependabot: 49699333 } }
   subrings:
     trusted:
       authors: [maintainers, bots]
   github_token: 1.trusted
   cache:
     trunk:
-      rings: [2]          # runs after merge to main
+      rings: [2] # runs after merge to main
     trusted:
-      rings: [1.trusted]  # maintainer and Dependabot pull requests
-      seed: trunk         # start from a read-only copy of main's cache
+      rings: [1.trusted] # maintainer and Dependabot pull requests
+      seed: trunk # start from a read-only copy of main's cache
 identities: {}
