@@ -33,9 +33,18 @@ jobs:
     ### you can also call workflows from inside the same repository via file path
 
     # FIXME: customize uri to point to your own reusable linter repository
-    # NOTE: zizmor scanner rule ignore added because we control sha pins via reusable workflow, not calling workflow
-    uses: bretfisher/super-linter-workflow/.github/workflows/reusable-super-linter.yaml@main # zizmor: ignore[unpinned-uses]
+    # NOTE: unpinned-uses ignore lives in .github/zizmor.yml (we control sha pins via reusable workflow, not calling workflow)
+    uses: bretfisher/super-linter-workflow/.github/workflows/reusable-super-linter.yaml@main
     # Prefer .github/super-linter.env for enabling/disabling individual linters rather than extra-envs here.
+
+    with:
+      # testdata/e2e holds the end-to-end fixture repositories, and several of
+      # those files are deliberately insecure: unpinned actions, a
+      # pull_request_target workflow, a Dockerfile with no USER. They exist to be
+      # detected by gasa, so linting them reports real findings that must not be
+      # fixed -- fixing them destroys the fixture. The golden files and manifests
+      # alongside them are generated, so formatting them is equally pointless.
+      filter-regex-exclude: testdata/.*
 
     ### Optional settings examples
 

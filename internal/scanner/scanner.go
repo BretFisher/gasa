@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v90/github"
 )
 
 const (
@@ -26,6 +26,7 @@ const (
 	ruleNamePullRequestTarget          = "workflows/pull-request-target"
 	ruleNameActionVersionPinning       = "workflows/action-version-pinning"
 	ruleNameWorkflowPermissions        = "workflows/workflow-permissions"
+	ruleNameWriteAllPermissions        = "workflows/write-all-permissions"
 	ruleNameAllowedActionsPolicy       = "actions/permissions/allowed-actions-policy"
 	ruleNameDefaultWorkflowPermissions = "actions/permissions/workflow/default-workflow-permissions"
 	ruleNameActionsCanApprovePRs       = "actions/permissions/workflow/actions-can-approve-prs"
@@ -33,6 +34,7 @@ const (
 	ruleNameUpdateToolConfiguration    = "updates/update-tool-configuration"
 	ruleNameUpdateToolActionsCooldown  = "updates/update-tool-actions-cooldown"
 	ruleNameUpdateToolActionsPinning   = "updates/update-tool-actions-pinning"
+	ruleNameSHAPinningRequired         = "actions/permissions/sha-pinning-required"
 
 	// Finding IDs
 	findingIDSettingsCheckFailed      = "settings-check-failed"
@@ -40,6 +42,7 @@ const (
 	findingIDInvalidDependabot        = "invalid-dependabot"
 	findingIDMissingActionsUpdateTool = "update-tool-missing-actions"
 	findingIDMissingActionsCooldown   = "update-tool-actions-missing-cooldown"
+	findingIDActionsNotPinning        = "update-tool-actions-not-pinning"
 
 	// File paths
 	defaultDependabotPath = ".github/dependabot.yml"
@@ -53,6 +56,7 @@ const (
 	findingIDDefaultPermissionsWrite = "settings-default-permissions-write"
 	findingIDActionsCanApprovePRs    = "settings-actions-can-approve-prs"
 	findingIDForkPRTooPermissive     = "settings-fork-pr-contributor-approval-too-permissive"
+	findingIDSHAPinningNotRequired   = "settings-sha-pinning-not-required"
 
 	// GitHub Actions permission values
 	actionsAllowedAll         = "all"
@@ -99,10 +103,16 @@ func New() *Scanner {
 	}
 }
 
-// NewWithToken creates a Scanner with an authenticated GitHub client
+// NewWithToken creates a Scanner with an authenticated GitHub client. An empty
+// token falls back to an unauthenticated scanner: go-github v90 rejects empty
+// tokens outright, and an unauthenticated client is the honest equivalent of
+// what an empty bearer header produced anyway.
 func NewWithToken(token string) *Scanner {
+	if token == "" {
+		return New()
+	}
 	return &Scanner{
-		client:        newGitHubClient().WithAuthToken(token),
+		client:        newGitHubClient(github.WithAuthToken(token)),
 		authenticated: true,
 	}
 }
@@ -163,30 +173,7 @@ func (s *Scanner) ScanRepoWithOptions(ctx context.Context, owner, repo string, o
 	}
 
 	for _, r := range rules {
-		if dbg != nil {
-			dbg(repoFull, "rule:start "+r.Name)
-		}
-		findings := r.run(facts)
-		findings = applyRuleConfig(findings, r, opts.Config)
-		if len(findings) == 0 && opts.IncludeSuccess {
-			if success := buildRuleSuccessFinding(r, facts, opts.Config); success != nil {
-				if dbg != nil {
-					dbg(repoFull, "rule:pass "+r.Name)
-				}
-				result.Findings = append(result.Findings, *success)
-				continue
-			}
-		}
-		if dbg != nil {
-			if len(findings) == 0 {
-				dbg(repoFull, "rule:pass "+r.Name+" (no findings)")
-			} else {
-				for _, f := range findings {
-					dbg(repoFull, "rule:finding "+r.Name+" id="+f.ID+" severity="+f.Severity)
-				}
-			}
-		}
-		result.Findings = append(result.Findings, findings...)
+		result.Findings = append(result.Findings, evaluateRule(r, facts, opts, repoFull, dbg)...)
 	}
 	result.Findings = applySuppressions(result.Findings, opts.Config)
 	result.Findings = addFixURLs(result.Findings, owner, repo, facts.DefaultBranch)
@@ -195,6 +182,46 @@ func (s *Scanner) ScanRepoWithOptions(ctx context.Context, owner, repo string, o
 	sortFindings(result.Findings)
 
 	return result, nil
+}
+
+// evaluateRule runs one rule and returns what it contributes to the report:
+// its findings, or a success finding when it produced none and successes were
+// requested.
+func evaluateRule(r rule, facts *ScanFacts, opts ScanOptions, repoFull string, dbg DebugLogger) []Finding {
+	if dbg != nil {
+		dbg(repoFull, "rule:start "+r.Name)
+	}
+
+	findings := applyRuleConfig(r.run(facts), r, opts.Config)
+	if len(findings) > 0 {
+		if dbg != nil {
+			for _, f := range findings {
+				dbg(repoFull, "rule:finding "+r.Name+" id="+f.ID+" severity="+f.Severity)
+			}
+		}
+		return findings
+	}
+
+	if opts.IncludeSuccess {
+		if success := buildRuleSuccessFinding(r, facts, opts.Config); success != nil {
+			if dbg != nil {
+				dbg(repoFull, "rule:pass "+r.Name)
+			}
+			return []Finding{*success}
+		}
+		// Neither a finding nor a success: the rule contributed nothing to the
+		// report at all. This used to log rule:pass, which read as "evaluated
+		// and clean" while the rule was in fact absent from the output.
+		if dbg != nil {
+			dbg(repoFull, "rule:silent "+r.Name+" (no finding and no success — rule did not report)")
+		}
+		return nil
+	}
+
+	if dbg != nil {
+		dbg(repoFull, "rule:pass "+r.Name+" (no findings)")
+	}
+	return nil
 }
 
 func classifyGitHubRepoAccessError(err error) string {
@@ -267,7 +294,7 @@ func buildFixURL(f Finding, owner, repo, defaultBranch string) string {
 		return settingsURL
 	case findingIDDefaultPermissionsWrite, findingIDActionsCanApprovePRs:
 		return settingsURL
-	case findingIDForkPRTooPermissive:
+	case findingIDForkPRTooPermissive, findingIDSHAPinningNotRequired:
 		return settingsURL
 	case findingIDNoUpdateTool:
 		return fmt.Sprintf("%s/new/%s?filename=%s", repoURL, pathEscapeSegments(defaultBranch), url.QueryEscape(defaultDependabotPath))

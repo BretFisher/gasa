@@ -1,4 +1,4 @@
-FROM cgr.dev/chainguard/busybox:latest@sha256:480b5fe8fb30525185640050428492450536fbd0c8c917070a7c4dade41770a4
+FROM cgr.dev/chainguard/busybox:latest@sha256:af8a76603d162a643e8c49cae2afe21ed6389c376fb6b4bb3228dbc2d2fad7f6
 
 ARG TARGETPLATFORM
 

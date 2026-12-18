@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v90/github"
 )
 
 func TestParseRepoURL(t *testing.T) {
@@ -439,13 +439,15 @@ func TestScanRepo_EndToEndMixedFindings(t *testing.T) {
 	scanner, mux := newTestScanner(t, true)
 
 	handleJSON(mux, "/repos/owner/repo", map[string]any{"full_name": "owner/repo", "default_branch": "main"})
+	handleContentsListing(mux, "", []*github.RepositoryContent{dirEntry(".github"), fileEntry("go.mod")})
+	handleContentsListing(mux, ".github", []*github.RepositoryContent{fileEntry("dependabot.yml"), dirEntry("workflows")})
 	handleJSON(mux, "/repos/owner/repo/contents/.github/workflows", []*github.RepositoryContent{{
 		Name: github.Ptr("ci.yml"),
 		Path: github.Ptr(".github/workflows/ci.yml"),
 	}})
 	workflow := "on: pull_request_target\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"
 	handleJSON(mux, "/repos/owner/repo/contents/.github/workflows/ci.yml", encodedContent(".github/workflows/ci.yml", workflow))
-	handleJSON(mux, "/repos/owner/repo/actions/permissions", map[string]any{"enabled": true, "allowed_actions": "all"})
+	handleJSON(mux, "/repos/owner/repo/actions/permissions", map[string]any{"enabled": true, "allowed_actions": "all", "sha_pinning_required": false})
 	handleJSON(mux, "/repos/owner/repo/actions/permissions/workflow", map[string]any{"default_workflow_permissions": "write", "can_approve_pull_request_reviews": true})
 	handleJSON(mux, "/repos/owner/repo/actions/permissions/fork-pr-contributor-approval", map[string]any{"approval_policy": "first_time_contributors"})
 	depConfig := "version: 2\nupdates:\n  - package-ecosystem: gomod\n    directory: /\n    schedule:\n      interval: weekly\n"
@@ -474,19 +476,20 @@ func TestScanRepo_EndToEndMixedFindings(t *testing.T) {
 	if result.RepoFullName != "owner/repo" {
 		t.Fatalf("RepoFullName = %s", result.RepoFullName)
 	}
-	if len(result.Findings) != 8 {
-		t.Fatalf("len(findings) = %d, want 8\nfindings=%+v", len(result.Findings), result.Findings)
+	if len(result.Findings) != 9 {
+		t.Fatalf("len(findings) = %d, want 9\nfindings=%+v", len(result.Findings), result.Findings)
 	}
 
 	wantIDs := map[string]bool{
-		"dangerous-trigger-.github/workflows/ci.yml":           false,
-		"unpinned-.github/workflows/ci.yml-actions-checkout":   false,
-		"no-permissions-.github/workflows/ci.yml":              false,
-		"settings-all-actions-allowed":                         false,
-		"settings-default-permissions-write":                   false,
-		"settings-actions-can-approve-prs":                     false,
-		"settings-fork-pr-contributor-approval-too-permissive": false,
-		"update-tool-missing-actions":                          false,
+		"dangerous-trigger-.github/workflows/ci.yml":            false,
+		"unpinned-.github/workflows/ci.yml-actions-checkout-v4": false,
+		"no-permissions-.github/workflows/ci.yml":               false,
+		"settings-all-actions-allowed":                          false,
+		"settings-default-permissions-write":                    false,
+		"settings-actions-can-approve-prs":                      false,
+		"settings-fork-pr-contributor-approval-too-permissive":  false,
+		"settings-sha-pinning-not-required":                     false,
+		"update-tool-missing-actions":                           false,
 	}
 	for _, finding := range result.Findings {
 		if _, ok := wantIDs[finding.ID]; ok {
@@ -511,6 +514,12 @@ func TestScanRepoWithOptions_IncompleteOnIndeterminateErrors(t *testing.T) {
 	handleJSON(mux, "/repos/owner/repo", map[string]any{"full_name": "owner/repo", "default_branch": "main"})
 	handle404(mux, "/repos/owner/repo/contents/.github/workflows")
 	handleJSON(mux, "/repos/owner/repo/actions/permissions", map[string]any{"enabled": true, "allowed_actions": "selected"})
+	// The directory listings fail too (the trailing-slash pattern catches the
+	// root listing), so the inventory reports itself incomplete and the
+	// collectors fall back to per-path probing — which then hits the 500s
+	// below. Without this the inventory would read the default 404 as an empty
+	// repository and skip the probes entirely.
+	handle500(mux, "/repos/owner/repo/contents/")
 	// Both update-tool config lookups fail indeterminately (server error), so
 	// the scanner cannot tell whether a tool is configured.
 	handle500(mux,
@@ -550,13 +559,15 @@ func TestScanRepoWithOptions_IncludeSuccess(t *testing.T) {
 	scanner, mux := newTestScanner(t, true)
 
 	handleJSON(mux, "/repos/owner/repo", map[string]any{"full_name": "owner/repo", "default_branch": "main"})
+	handleContentsListing(mux, "", []*github.RepositoryContent{dirEntry(".github"), fileEntry("go.mod")})
+	handleContentsListing(mux, ".github", []*github.RepositoryContent{fileEntry("dependabot.yml"), dirEntry("workflows")})
 	handleJSON(mux, "/repos/owner/repo/contents/.github/workflows", []*github.RepositoryContent{{
 		Name: github.Ptr("ci.yml"),
 		Path: github.Ptr(".github/workflows/ci.yml"),
 	}})
 	workflow := "on: pull_request\npermissions: {}\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@0123456789012345678901234567890123456789\n"
 	handleJSON(mux, "/repos/owner/repo/contents/.github/workflows/ci.yml", encodedContent(".github/workflows/ci.yml", workflow))
-	handleJSON(mux, "/repos/owner/repo/actions/permissions", map[string]any{"enabled": true, "allowed_actions": "selected"})
+	handleJSON(mux, "/repos/owner/repo/actions/permissions", map[string]any{"enabled": true, "allowed_actions": "selected", "sha_pinning_required": true})
 	handleJSON(mux, "/repos/owner/repo/actions/permissions/workflow", map[string]any{"default_workflow_permissions": "read", "can_approve_pull_request_reviews": false})
 	handleJSON(mux, "/repos/owner/repo/actions/permissions/fork-pr-contributor-approval", map[string]any{"approval_policy": "all_external_contributors"})
 	depConfig := "version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n  - package-ecosystem: gomod\n    directory: /\n    schedule:\n      interval: weekly\n"
@@ -579,11 +590,17 @@ func TestScanRepoWithOptions_IncludeSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(result.Findings) != 9 {
-		t.Fatalf("len(findings) = %d, want 9\nfindings=%+v", len(result.Findings), result.Findings)
+	// This repository is clean for every rule, so every rule must report a
+	// success — not merely stay quiet. Asserting against the rule count rather
+	// than a hard-coded number makes a silently non-reporting rule a test
+	// failure: that is exactly how update-tool-actions-pinning went unnoticed
+	// while it emitted neither a finding nor a success for Dependabot-only repos.
+	wantSuccesses := len(availableRules())
+	if len(result.Findings) != wantSuccesses {
+		t.Fatalf("len(findings) = %d, want %d (one success per rule)\nfindings=%+v", len(result.Findings), wantSuccesses, result.Findings)
 	}
-	if result.CountSuccesses() != 9 {
-		t.Fatalf("success count = %d, want 9", result.CountSuccesses())
+	if result.CountSuccesses() != wantSuccesses {
+		t.Fatalf("success count = %d, want %d", result.CountSuccesses(), wantSuccesses)
 	}
 	for _, finding := range result.Findings {
 		if !finding.Success {

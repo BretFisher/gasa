@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v90/github"
 )
 
 func encodedContent(path, content string) map[string]any {
@@ -173,7 +173,7 @@ func TestCollectDependabotFacts_DebugLogsKeyDecisions(t *testing.T) {
 		lines = append(lines, repo+"|"+msg)
 	}
 
-	facts := newTestFactCollector(s).collectDependabotFacts(context.Background(), "owner", "repo", true, dbg)
+	facts := newTestFactCollector(s).collectDependabotFacts(context.Background(), "owner", "repo", true, probeEverything(), dbg)
 	if facts.Config == nil {
 		t.Fatalf("expected parsed config, got %+v", facts)
 	}
@@ -202,7 +202,7 @@ func TestCollectRenovateFacts_DebugLogsKeyDecisions(t *testing.T) {
 		lines = append(lines, repo+"|"+msg)
 	}
 
-	facts := newTestFactCollector(s).collectRenovateFacts(context.Background(), "owner", "repo", true, dbg)
+	facts := newTestFactCollector(s).collectRenovateFacts(context.Background(), "owner", "repo", true, probeEverything(), dbg)
 	if facts.Config == nil {
 		t.Fatalf("expected parsed config, got %+v", facts)
 	}
@@ -227,7 +227,7 @@ func TestCollectRenovateFacts_IndeterminateErrorMarksUnknown(t *testing.T) {
 	handle500(mux, renovateServerPaths()...)
 
 	collector := newTestFactCollector(s)
-	facts := collector.collectRenovateFacts(context.Background(), "owner", "repo", true, nil)
+	facts := collector.collectRenovateFacts(context.Background(), "owner", "repo", true, probeEverything(), nil)
 
 	if facts.Missing {
 		t.Fatalf("Missing = true; an indeterminate error must not be reported as absent")
@@ -249,7 +249,7 @@ func TestCollectRenovateFacts_OneIndeterminatePathTaintsMissing(t *testing.T) {
 	handle404(mux, renovateServerPaths()[1:]...)
 
 	collector := newTestFactCollector(s)
-	facts := collector.collectRenovateFacts(context.Background(), "owner", "repo", true, nil)
+	facts := collector.collectRenovateFacts(context.Background(), "owner", "repo", true, probeEverything(), nil)
 
 	if facts.Missing || !facts.Unknown {
 		t.Fatalf("Missing=%v Unknown=%v, want Missing=false Unknown=true", facts.Missing, facts.Unknown)
@@ -261,7 +261,7 @@ func TestCollectRenovateFacts_AllNotFoundIsMissing(t *testing.T) {
 	handle404(mux, renovateServerPaths()...)
 
 	collector := newTestFactCollector(s)
-	facts := collector.collectRenovateFacts(context.Background(), "owner", "repo", true, nil)
+	facts := collector.collectRenovateFacts(context.Background(), "owner", "repo", true, probeEverything(), nil)
 
 	if !facts.Missing || facts.Unknown {
 		t.Fatalf("Missing=%v Unknown=%v, want Missing=true Unknown=false", facts.Missing, facts.Unknown)
@@ -279,7 +279,7 @@ func TestCollectDependabotFacts_IndeterminateErrorMarksUnknown(t *testing.T) {
 	)
 
 	collector := newTestFactCollector(s)
-	facts := collector.collectDependabotFacts(context.Background(), "owner", "repo", true, nil)
+	facts := collector.collectDependabotFacts(context.Background(), "owner", "repo", true, probeEverything(), nil)
 
 	if facts.Missing || !facts.Unknown {
 		t.Fatalf("Missing=%v Unknown=%v, want Missing=false Unknown=true", facts.Missing, facts.Unknown)
@@ -453,19 +453,127 @@ func TestEvaluateUpdateToolActionsCooldown_RenovatePassesDespiteDependabotNoCool
 // Dependabot has no option to pin actions to commit SHAs, so this rule must
 // no-op when only Dependabot is configured — Dependabot alone can neither pass
 // nor fail it. The workflow-level action_pinning rule covers that case.
-func TestEvaluateUpdateToolActionsPinning_DependabotOnly_NoOp(t *testing.T) {
+// dependabotFactsWithEcosystem builds Dependabot facts covering one ecosystem.
+func dependabotFactsWithEcosystem(ecosystem string) DependabotFacts {
+	return DependabotFacts{
+		Path: ".github/dependabot.yml",
+		Config: &DependabotConfig{Version: 2, Updates: []DependabotUpdate{{
+			PackageEcosystem: ecosystem,
+			Directory:        "/",
+		}}},
+	}
+}
+
+// pinningSuccess reports whether the rule emitted a success finding, which is a
+// distinct outcome from "emitted no finding" — a rule can produce neither.
+func pinningSuccess(t *testing.T, facts *ScanFacts) bool {
+	t.Helper()
+	return updateToolActionsPinningSuccessFinding(ruleNameUpdateToolActionsPinning, SeverityMedium, facts) != nil
+}
+
+// A Dependabot github-actions entry is sufficient on its own: Dependabot
+// preserves the reference style already in the workflows, so it keeps SHAs
+// current on an already-pinned repo.
+func TestEvaluateUpdateToolActionsPinning_DependabotActionsEntryPasses(t *testing.T) {
+	facts := &ScanFacts{Dependabot: dependabotFactsWithEcosystem("github-actions")}
+
+	if findings := evaluateUpdateToolActionsPinningFacts(facts); len(findings) != 0 {
+		t.Fatalf("findings = %+v, want none", findings)
+	}
+	if !pinningSuccess(t, facts) {
+		t.Fatal("expected a success finding for a Dependabot github-actions entry")
+	}
+}
+
+// No tool covers github-actions, so there is nothing to keep pinned. The rule
+// must still report that explicitly: emitting nothing at all would make the
+// check vanish from the report, which in every output format is
+// indistinguishable from a clean pass.
+func TestEvaluateUpdateToolActionsPinning_NoActionsCoverageReportsNotApplicable(t *testing.T) {
+	facts := &ScanFacts{Dependabot: dependabotFactsWithEcosystem("docker")}
+
+	if findings := evaluateUpdateToolActionsPinningFacts(facts); len(findings) != 0 {
+		t.Fatalf("findings = %+v, want none", findings)
+	}
+	success := updateToolActionsPinningSuccessFinding(ruleNameUpdateToolActionsPinning, SeverityMedium, facts)
+	if success == nil {
+		t.Fatal("expected a not-applicable success finding; a silent rule reads as a clean pass")
+	}
+	if !strings.Contains(success.Title, "No GitHub Action SHAs") {
+		t.Fatalf("success title = %q, want the not-applicable message", success.Title)
+	}
+}
+
+// Same contract for the cooldown rule: no actions coverage means no action
+// updates to delay, and the rule says so rather than going quiet.
+func TestEvaluateUpdateToolActionsCooldown_NoActionsCoverageReportsNotApplicable(t *testing.T) {
+	facts := &ScanFacts{Dependabot: dependabotFactsWithEcosystem("docker")}
+
+	if findings := evaluateUpdateToolActionsCooldownFacts(facts); len(findings) != 0 {
+		t.Fatalf("findings = %+v, want none", findings)
+	}
+	success := updateToolActionsCooldownSuccessFinding(ruleNameUpdateToolActionsCooldown, SeverityLow, facts)
+	if success == nil {
+		t.Fatal("expected a not-applicable success finding; a silent rule reads as a clean pass")
+	}
+}
+
+// Dependabot covers a non-actions ecosystem while Renovate covers actions
+// without pinning: nothing maintains SHA pins, so the rule fires.
+func TestEvaluateUpdateToolActionsPinning_DependabotNonActionsPlusUnpinnedRenovate(t *testing.T) {
 	facts := &ScanFacts{
-		Dependabot: DependabotFacts{
-			Path: ".github/dependabot.yml",
-			Config: &DependabotConfig{Version: 2, Updates: []DependabotUpdate{{
-				PackageEcosystem: "github-actions",
-				Directory:        "/",
-			}}},
+		Dependabot: dependabotFactsWithEcosystem("docker"),
+		Renovate: RenovateFacts{
+			Path:   ".github/renovate.json",
+			Config: &RenovateConfig{Extends: []string{"config:recommended"}},
 		},
 	}
+
 	findings := evaluateUpdateToolActionsPinningFacts(facts)
-	if len(findings) != 0 {
+	if len(findings) != 1 || findings[0].ID != "update-tool-actions-not-pinning" {
+		t.Fatalf("findings = %+v, want one not-pinning finding", findings)
+	}
+	if pinningSuccess(t, facts) {
+		t.Fatal("a firing rule must not also report success")
+	}
+}
+
+// Regression test for the false positive that motivated preset resolution.
+// config:best-practices extends helpers:pinGitHubActionDigests, so a repo using
+// Renovate's own recommended config IS pinning action digests. Matching only the
+// literal helper names reported every such repo as unpinned.
+func TestRenovatePinningConfigured_BestPracticesPresetImpliesPinning(t *testing.T) {
+	cfg := &RenovateConfig{Extends: []string{renovatePresetBestPractices}}
+	if !renovatePinningConfigured(cfg) {
+		t.Fatal("config:best-practices extends helpers:pinGitHubActionDigests and must count as pinning")
+	}
+
+	facts := &ScanFacts{Renovate: RenovateFacts{Path: ".github/renovate.json", Config: cfg}}
+	if findings := evaluateUpdateToolActionsPinningFacts(facts); len(findings) != 0 {
 		t.Fatalf("findings = %+v, want none", findings)
+	}
+	if !pinningSuccess(t, facts) {
+		t.Fatal("expected a success finding for config:best-practices")
+	}
+}
+
+// config:recommended is the base preset that config:best-practices builds on and
+// does NOT enable digest pinning. Guards against over-correcting the fix above
+// into matching any config: preset.
+func TestRenovatePinningConfigured_RecommendedPresetIsNotPinning(t *testing.T) {
+	if renovatePinningConfigured(&RenovateConfig{Extends: []string{"config:recommended"}}) {
+		t.Fatal("config:recommended does not enable digest pinning")
+	}
+}
+
+// Documented limitation: remote and custom presets cannot be resolved without
+// fetching them, and the scanner stays conservative rather than assuming they
+// pin. Asserted so the trade-off is a deliberate, visible choice.
+func TestRenovatePinningConfigured_UnresolvablePresetStaysConservative(t *testing.T) {
+	for _, preset := range []string{"github>myorg/renovate-config", "local>myorg/preset"} {
+		if renovatePinningConfigured(&RenovateConfig{Extends: []string{preset}}) {
+			t.Fatalf("preset %q cannot be resolved and must not count as pinning", preset)
+		}
 	}
 }
 
@@ -490,7 +598,7 @@ func TestEvaluateUpdateToolActionsPinning_RenovatePinPreset(t *testing.T) {
 	facts := &ScanFacts{
 		Renovate: RenovateFacts{
 			Path:   ".github/renovate.json",
-			Config: &RenovateConfig{Extends: []string{"config:best-practices", "helpers:pinGitHubActionDigests"}},
+			Config: &RenovateConfig{Extends: []string{renovatePresetBestPractices, "helpers:pinGitHubActionDigests"}},
 		},
 	}
 	findings := evaluateUpdateToolActionsPinningFacts(facts)
@@ -593,8 +701,8 @@ func collectAndEvaluateUpdateToolConfiguration(t *testing.T, s *Scanner) []Findi
 	hasWorkflows := len(workflows) > 0
 	facts := &ScanFacts{
 		Workflows:  workflows,
-		Dependabot: collector.collectDependabotFacts(context.Background(), "owner", "repo", hasWorkflows, nil),
-		Renovate:   collector.collectRenovateFacts(context.Background(), "owner", "repo", hasWorkflows, nil),
+		Dependabot: collector.collectDependabotFacts(context.Background(), "owner", "repo", hasWorkflows, probeEverything(), nil),
+		Renovate:   collector.collectRenovateFacts(context.Background(), "owner", "repo", hasWorkflows, probeEverything(), nil),
 	}
 	return evaluateUpdateToolConfigurationFacts(facts)
 }

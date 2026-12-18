@@ -47,10 +47,12 @@ var runFuncs = map[string]func(*ScanFacts) []Finding{
 	ruleNamePullRequestTarget:          evaluateDangerousWorkflowRule,
 	ruleNameActionVersionPinning:       evaluateActionVersionPinningRule,
 	ruleNameWorkflowPermissions:        evaluateWorkflowPermissionsRule,
+	ruleNameWriteAllPermissions:        evaluateWriteAllPermissionsRule,
 	ruleNameAllowedActionsPolicy:       evaluateAllowedActionsPolicyRule,
 	ruleNameDefaultWorkflowPermissions: evaluateDefaultWorkflowPermissionsRule,
 	ruleNameActionsCanApprovePRs:       evaluateActionsCanApprovePRsRule,
 	ruleNameForkPRContributorApproval:  evaluateForkPRContributorApprovalRule,
+	ruleNameSHAPinningRequired:         evaluateSHAPinningRequiredRule,
 	ruleNameUpdateToolConfiguration:    evaluateUpdateToolConfigurationRule,
 	ruleNameUpdateToolActionsCooldown:  evaluateUpdateToolActionsCooldownRule,
 	ruleNameUpdateToolActionsPinning:   evaluateUpdateToolActionsPinningRule,
@@ -280,6 +282,8 @@ func successFindingForRule(r rule, facts *ScanFacts, cfg *Config) *Finding {
 		return successMessage(r.Name, severity, "Workflow files", "pass", nil)
 	case ruleNameWorkflowPermissions:
 		return successMessage(r.Name, severity, "Workflow files", "pass", nil)
+	case ruleNameWriteAllPermissions:
+		return successMessage(r.Name, severity, "Workflow files", "pass", nil)
 	case ruleNameAllowedActionsPolicy:
 		return allowedActionsSuccessFinding(r.Name, severity, facts)
 	case ruleNameDefaultWorkflowPermissions:
@@ -288,6 +292,8 @@ func successFindingForRule(r rule, facts *ScanFacts, cfg *Config) *Finding {
 		return actionsApprovePRsSuccessFinding(r.Name, severity, facts)
 	case ruleNameForkPRContributorApproval:
 		return forkPRApprovalSuccessFinding(r.Name, severity, facts)
+	case ruleNameSHAPinningRequired:
+		return shaPinningRequiredSuccessFinding(r.Name, severity, facts)
 	case ruleNameUpdateToolConfiguration:
 		return updateToolConfigurationSuccessFinding(r.Name, severity, facts)
 	case ruleNameUpdateToolActionsCooldown:
@@ -326,6 +332,11 @@ func successFinding(ruleName, severity, location, title, description string) *Fi
 func allowedActionsSuccessFinding(ruleName, severity string, facts *ScanFacts) *Finding {
 	permissions := facts.ActionsSettings.Permissions
 	if !actionsSettingsEnabled(facts) {
+		if !actionsObservedDisabled(facts) {
+			// The settings were never read. Claiming they are safely disabled
+			// would invent an observation.
+			return nil
+		}
 		return successMessage(ruleName, severity, "Repository Actions settings", "pass-disabled", nil)
 	}
 	if permissions == nil || permissions.AllowedActions == nil {
@@ -343,6 +354,11 @@ func allowedActionsSuccessFinding(ruleName, severity string, facts *ScanFacts) *
 
 func defaultWorkflowPermissionsSuccessFinding(ruleName, severity string, facts *ScanFacts) *Finding {
 	if !actionsSettingsEnabled(facts) {
+		if !actionsObservedDisabled(facts) {
+			// The settings were never read. Claiming they are safely disabled
+			// would invent an observation.
+			return nil
+		}
 		return successMessage(ruleName, severity, "Repository Actions settings", "pass-disabled", nil)
 	}
 	perms := facts.ActionsSettings.DefaultWorkflowPermissions
@@ -354,6 +370,11 @@ func defaultWorkflowPermissionsSuccessFinding(ruleName, severity string, facts *
 
 func actionsApprovePRsSuccessFinding(ruleName, severity string, facts *ScanFacts) *Finding {
 	if !actionsSettingsEnabled(facts) {
+		if !actionsObservedDisabled(facts) {
+			// The settings were never read. Claiming they are safely disabled
+			// would invent an observation.
+			return nil
+		}
 		return successMessage(ruleName, severity, "Repository Actions settings", "pass-disabled", nil)
 	}
 	perms := facts.ActionsSettings.DefaultWorkflowPermissions
@@ -365,13 +386,37 @@ func actionsApprovePRsSuccessFinding(ruleName, severity string, facts *ScanFacts
 
 func forkPRApprovalSuccessFinding(ruleName, severity string, facts *ScanFacts) *Finding {
 	if !actionsSettingsEnabled(facts) {
+		if !actionsObservedDisabled(facts) {
+			// The settings were never read. Claiming they are safely disabled
+			// would invent an observation.
+			return nil
+		}
 		return successMessage(ruleName, severity, "Repository Actions settings", "pass-disabled", nil)
+	}
+	if facts.ActionsSettings.ForkPRApprovalNotApplicable {
+		return successMessage(ruleName, severity, "Repository Actions settings", "pass-not-applicable", nil)
 	}
 	policy := facts.ActionsSettings.ForkPRContributorApproval
 	if policy == nil || policy.ApprovalPolicy != forkPRApprovalAllExternal {
 		return nil
 	}
 	return successMessage(ruleName, severity, "Repository Actions settings", "pass-all-external", nil)
+}
+
+func shaPinningRequiredSuccessFinding(ruleName, severity string, facts *ScanFacts) *Finding {
+	if !actionsSettingsEnabled(facts) {
+		if !actionsObservedDisabled(facts) {
+			// The settings were never read. Claiming they are safely disabled
+			// would invent an observation.
+			return nil
+		}
+		return successMessage(ruleName, severity, "Repository Actions settings", "pass-disabled", nil)
+	}
+	permissions := facts.ActionsSettings.Permissions
+	if permissions.SHAPinningRequired == nil || !*permissions.SHAPinningRequired {
+		return nil
+	}
+	return successMessage(ruleName, severity, "Repository Actions settings", "pass", nil)
 }
 
 func updateToolConfigurationSuccessFinding(ruleName, severity string, facts *ScanFacts) *Finding {
@@ -412,31 +457,39 @@ func updateToolActionsCooldownSuccessFinding(ruleName, severity string, facts *S
 	depOK := !dep.Missing && dep.Invalid == nil && dep.Config != nil
 	renOK := !ren.Missing && ren.Invalid == nil && ren.Config != nil
 
+	// No update tool at all: there is no cooldown to set. update-tool-configuration
+	// reports the absence; this rule says so rather than going quiet.
 	if !depOK && !renOK {
-		return nil
+		return successMessage(ruleName, severity, "Dependency update tool configuration", "pass-not-applicable", nil)
 	}
 
-	depHasCooldown := depOK && dependabotActionsCooldownConfigured(dep.Config)
-	renHasCooldown := renOK && renovateCooldownConfigured(ren.Config)
-
-	if !depHasCooldown && !renHasCooldown {
-		return nil
+	if depOK && dependabotActionsCooldownConfigured(dep.Config) ||
+		renOK && renovateCooldownConfigured(ren.Config) {
+		return successMessage(ruleName, severity, "Dependency update tool configuration", "pass", nil)
 	}
 
-	return successMessage(ruleName, severity, "Dependency update tool configuration", "pass", nil)
+	// Reaching here with no cooldown means the rule already emitted its finding,
+	// unless nothing covers github-actions — in which case a cooldown for action
+	// updates is moot and the rule must still report that, not vanish.
+	coversActions := depOK && dependabotCoversActions(dep.Config) ||
+		renOK && renovateCoversActions(ren.Config)
+	if !coversActions {
+		return successMessage(ruleName, severity, "Dependency update tool configuration", "pass-not-applicable", nil)
+	}
+	return nil
 }
 
 func updateToolActionsPinningSuccessFinding(ruleName, severity string, facts *ScanFacts) *Finding {
-	ren := facts.Renovate
-	renOK := !ren.Missing && ren.Invalid == nil && ren.Config != nil
-	if !renOK || !renovateCoversActions(ren.Config) {
+	switch actionsPinningState(facts.Dependabot, facts.Renovate) {
+	case actionsPinningConfigured:
+		return successMessage(ruleName, severity, "Dependency update tool configuration", "pass", nil)
+	case actionsPinningNotApplicable:
+		// Nothing covers github-actions, so there are no action SHAs for an
+		// update tool to keep current. Say so rather than reporting nothing.
+		return successMessage(ruleName, severity, "Dependency update tool configuration", "pass-not-applicable", nil)
+	default:
 		return nil
 	}
-	if !renovatePinningConfigured(ren.Config) {
-		return nil
-	}
-
-	return successMessage(ruleName, severity, "Dependency update tool configuration", "pass", nil)
 }
 
 func ruleCategory(ruleName string) string {
@@ -486,6 +539,44 @@ func appendSettingsAccessFinding(findings []Finding, facts *ScanFacts) []Finding
 	return append(findings, *facts.ActionsSettings.AccessFinding)
 }
 
+// undeterminedSettingFinding reports that a rule could not be evaluated because
+// its input could not be read.
+//
+// This exists so a rule never silently produces nothing. "No finding" is
+// indistinguishable from "clean" in every report format, so a check that
+// quietly disappears reads as a pass — the most dangerous possible failure for a
+// security scanner. Severity is info: it is not a vulnerability, it is a hole in
+// the scan's coverage, and it should not inflate the finding counts operators
+// triage on.
+//
+// The ID mirrors the success-finding scheme (one per rule) so two rules reading
+// the same refused endpoint do not collide and get deduplicated away.
+func undeterminedSettingFinding(ruleName, setting, cause string) Finding {
+	return Finding{
+		ID:       "undetermined-" + sanitizeID(ruleName),
+		Rule:     ruleName,
+		Category: ruleCategory(ruleName),
+		Severity: SeverityInfo,
+		Title:    "Could not determine " + setting,
+		Description: "This check did not run because the " + setting + " could not be read: " + cause +
+			". The result is unknown — treat it as unchecked, not as passing.",
+		Location:    "Repository Actions settings",
+		Remediation: "Re-run with a token that has repository admin access (fine-grained `Administration: Read`, or classic PAT `repo`), or review the setting manually under Settings → Actions → General.",
+	}
+}
+
+// undeterminedFindingFor returns a "could not determine" finding when the given
+// setting was not readable, or nil when it was. A non-nil result means the rule
+// must stop rather than evaluate a nil value it cannot interpret.
+func undeterminedFindingFor(facts *ScanFacts, ruleName, setting string) *Finding {
+	cause, ok := facts.ActionsSettings.undeterminedCause(setting)
+	if !ok {
+		return nil
+	}
+	f := undeterminedSettingFinding(ruleName, setting, cause)
+	return &f
+}
+
 func actionsSettingsEnabled(facts *ScanFacts) bool {
 	permissions := facts.ActionsSettings.Permissions
 	if permissions == nil {
@@ -494,16 +585,103 @@ func actionsSettingsEnabled(facts *ScanFacts) bool {
 	return permissions.Enabled == nil || *permissions.Enabled
 }
 
+// actionsObservedDisabled reports that GitHub actually told us Actions is
+// switched off for this repository.
+//
+// This is deliberately narrower than !actionsSettingsEnabled(), which is also
+// true when Permissions is nil — that is, when the settings read failed and the
+// scanner knows nothing. Conflating the two let a failed read be reported as
+// the success "GitHub Actions are disabled for this repository", asserting a
+// fact never observed. Absence of evidence is not evidence of absence.
+func actionsObservedDisabled(facts *ScanFacts) bool {
+	permissions := facts.ActionsSettings.Permissions
+	return permissions != nil && permissions.Enabled != nil && !*permissions.Enabled
+}
+
+// prCreationPolicyCollaboratorsOnly is the one pull_request_creation_policy
+// value known to prevent external contributors from opening pull requests at
+// all. Only this known-restricted value downgrades the finding; an unknown or
+// absent value keeps the severe reading, so a new GitHub enum value can only
+// over-report, never under-report.
+const prCreationPolicyCollaboratorsOnly = "collaborators_only"
+
+// dangerousTriggerBase grades how exposed a pull_request_target workflow is to
+// untrusted pull requests, returning the base severity and the message key
+// that explains it. The trigger is the same in every cell; what changes is who
+// can reach it:
+//
+//	public,  external PRs open     → critical
+//	public,  external PRs blocked  → low
+//	private, external PRs open     → high
+//	private, external PRs blocked, fork PRs run workflows → medium
+//	private, external PRs blocked, fork PRs cannot run    → low
+//
+// Only the one known-restricted policy value downgrades; an unknown or absent
+// policy keeps the severe reading so a new GitHub enum value can only
+// over-report, never under-report. The same bias applies when the private-repo
+// fork PR workflow policy could not be read: unknown grades as medium, not low.
+func dangerousTriggerBase(facts *ScanFacts) (string, string) {
+	private := facts.Repository.GetPrivate()
+	restricted := facts.Repository.GetPullRequestCreationPolicy() == prCreationPolicyCollaboratorsOnly
+	switch {
+	case !private && !restricted:
+		return SeverityCritical, "used"
+	case !private:
+		return SeverityLow, "public-restricted"
+	case !restricted:
+		return SeverityHigh, "private"
+	}
+	forkPolicy := facts.ActionsSettings.PrivateForkPRWorkflows
+	switch {
+	case forkPolicy == nil:
+		return SeverityMedium, "private-fork-unknown"
+	case forkPolicy.GetRunWorkflowsFromForkPullRequests():
+		return SeverityMedium, "private-fork-workflows"
+	default:
+		return SeverityLow, "private-restricted"
+	}
+}
+
+// escalateSeverity raises a severity one level, capped at critical. Info is
+// left alone: it marks non-findings (successes, undetermined notes), which an
+// escalation modifier has no business touching.
+func escalateSeverity(severity string) string {
+	switch severity {
+	case SeverityLow:
+		return SeverityMedium
+	case SeverityMedium:
+		return SeverityHigh
+	case SeverityHigh:
+		return SeverityCritical
+	default:
+		return severity
+	}
+}
+
 func evaluateDangerousWorkflowRule(facts *ScanFacts) []Finding {
+	severity, msgKey := dangerousTriggerBase(facts)
+
 	var findings []Finding
 	for _, wf := range facts.Workflows {
 		if !wf.Valid || !hasDangerousTrigger(wf.Workflow.On) {
 			continue
 		}
-		msg := ruleMessage(ruleNamePullRequestTarget, "used", nil)
+		// actions/checkout v7 refuses to fetch fork PR code under
+		// pull_request_target by default, removing the classic pwn-request
+		// footgun. A checkout pinned to an older version tag forfeits that
+		// guardrail, so the finding climbs one level. Graded per workflow, not
+		// per repository: one workflow can carry the old checkout while
+		// another does not.
+		wfSeverity := severity
+		msg := ruleMessage(ruleNamePullRequestTarget, msgKey, nil)
+		if ref, outdated := outdatedCheckoutRef(wf.Workflow); outdated {
+			wfSeverity = escalateSeverity(severity)
+			note := ruleMessage(ruleNamePullRequestTarget, "old-checkout", map[string]string{"Ref": ref})
+			msg.Description += " " + note.Description
+		}
 		findings = append(findings, Finding{
 			ID:          fmt.Sprintf("dangerous-trigger-%s", wf.Path),
-			Severity:    SeverityCritical,
+			Severity:    wfSeverity,
 			Title:       msg.Title,
 			Description: msg.Description,
 			File:        wf.Path,
@@ -530,39 +708,77 @@ func evaluateActionVersionPinningRule(facts *ScanFacts) []Finding {
 			actions = findUnpinnedActionsInWorkflow(wf.Workflow, wf.Content)
 		}
 		for _, action := range actions {
-			if shouldIgnoreActionVersionPinning(action.name, facts) {
+			finding, ok := actionVersionPinningFinding(wf.Path, action, facts)
+			if !ok {
 				continue
 			}
-			msg := ruleMessage(ruleNameActionVersionPinning, "unpinned", map[string]string{
-				"Action": shortActionName(action.name),
-				"Ref":    action.version,
-			})
-			findings = append(findings, Finding{
-				ID:          fmt.Sprintf("unpinned-%s-%s", wf.Path, sanitizeID(action.name)),
-				Severity:    SeverityHigh,
-				Title:       msg.Title,
-				Description: msg.Description,
-				File:        wf.Path,
-				Line:        action.line,
-				Remediation: msg.Fix,
-			})
+			findings = append(findings, finding)
 		}
 	}
 	return findings
 }
 
-func shouldIgnoreActionVersionPinning(actionName string, facts *ScanFacts) bool {
-	if facts == nil || !facts.ActionVersionPinningIgnoreSameOwner {
-		return false
+// actionVersionPinningFinding grades one unpinned reference, or reports ok=false
+// when configuration says to ignore it. Third-party refs stay high: a moved tag
+// runs someone else's code with the workflow's credentials. Refs owned by the
+// same user/org as the scanned repository are a smaller risk — the owner
+// controls both sides — but not zero, because a compromise of any one repo
+// under the owner pivots to every caller on the next mutable-ref move. So
+// same-owner refs grade low when pinned to a version tag (moves only when the
+// owner publishes) and medium when pinned to a branch (moves on every push),
+// with a per-kind config switch to ignore them entirely.
+func actionVersionPinningFinding(path string, action ActionRef, facts *ScanFacts) (Finding, bool) {
+	severity, msgKey := SeverityHigh, "unpinned"
+	if sameOwnerRef(action.name, facts.RepositoryOwner) {
+		if action.reusable && facts.ActionVersionPinningIgnoreSameOwnerReusableWorkflows {
+			return Finding{}, false
+		}
+		if !action.reusable && facts.ActionVersionPinningIgnoreSameOwnerActions {
+			return Finding{}, false
+		}
+		if isVersionTagRef(action.version) {
+			severity, msgKey = SeverityLow, "unpinned-same-owner-version"
+		} else {
+			severity, msgKey = SeverityMedium, "unpinned-same-owner-branch"
+		}
 	}
-	if strings.HasPrefix(actionName, "./") {
-		return true
+	msg := ruleMessage(ruleNameActionVersionPinning, msgKey, map[string]string{
+		"Action": shortActionName(action.name),
+		"Ref":    action.version,
+		"Kind":   actionRefKind(action.reusable),
+	})
+	return Finding{
+		// The ref is part of the ID because one file can reference the
+		// same action at two different mutable refs — actions/checkout@v4
+		// in one job and @v3 in another. Keying on path+name alone made
+		// those two findings share an ID, and dedupeFindings silently
+		// dropped the second: a real unpinned action disappearing from
+		// the report because a sibling finding got there first.
+		ID:          fmt.Sprintf("unpinned-%s-%s-%s", path, sanitizeID(action.name), sanitizeID(action.version)),
+		Severity:    severity,
+		Title:       msg.Title,
+		Description: msg.Description,
+		File:        path,
+		Line:        action.line,
+		Remediation: msg.Fix,
+	}, true
+}
+
+// sameOwnerRef reports whether the reference is owned by the same user or org
+// as the repository being scanned. Local (./) and docker:// refs never get
+// here — both extraction paths skip them.
+func sameOwnerRef(actionName, repoOwner string) bool {
+	owner, ok := actionRefOwner(actionName)
+	return ok && strings.EqualFold(owner, repoOwner)
+}
+
+// actionRefKind is the human word for what a reference points at, for finding
+// copy.
+func actionRefKind(reusable bool) string {
+	if reusable {
+		return "reusable workflow"
 	}
-	actionOwner, ok := actionRefOwner(actionName)
-	if !ok {
-		return false
-	}
-	return strings.EqualFold(actionOwner, facts.RepositoryOwner)
+	return "action"
 }
 
 func actionRefOwner(actionName string) (string, bool) {
@@ -582,6 +798,14 @@ func evaluateWorkflowPermissionsRule(facts *ScanFacts) []Finding {
 		if !wf.Valid || hasExplicitPermissions(wf.Workflow) {
 			continue
 		}
+		// A file with no jobs is not a workflow GitHub would ever run — most
+		// often a stray config file parked in .github/workflows. Reporting
+		// "No explicit permissions defined" at high severity misdiagnoses it:
+		// the problem is the file, not its permissions block. Skip it and let
+		// the parse/validity checks own that case.
+		if wf.Workflow != nil && len(wf.Workflow.Jobs) == 0 {
+			continue
+		}
 		msg := ruleMessage(ruleNameWorkflowPermissions, "no-permissions", nil)
 		findings = append(findings, Finding{
 			ID:          fmt.Sprintf("no-permissions-%s", wf.Path),
@@ -595,9 +819,41 @@ func evaluateWorkflowPermissionsRule(facts *ScanFacts) []Finding {
 	return findings
 }
 
+// evaluateWriteAllPermissionsRule flags `permissions: write-all` at the
+// workflow or job level. Deliberately narrow: only the literal write-all is
+// unambiguous enough to flag without a false-positive boundary — individual
+// write scopes are routinely legitimate, and workflow-permissions already
+// covers the missing-permissions case. Jobless files are skipped for the same
+// reason workflow-permissions skips them: they are not runnable workflows, and
+// the collector already reports them as an incomplete-scan warning.
+func evaluateWriteAllPermissionsRule(facts *ScanFacts) []Finding {
+	var findings []Finding
+	for _, wf := range facts.Workflows {
+		if !wf.Valid || len(wf.Workflow.Jobs) == 0 {
+			continue
+		}
+		for _, grant := range writeAllGrants(wf.Workflow) {
+			msg := ruleMessage(ruleNameWriteAllPermissions, "write-all", map[string]string{"Where": grant.where})
+			findings = append(findings, Finding{
+				ID:          grant.findingID(wf.Path),
+				Severity:    SeverityHigh,
+				Title:       msg.Title,
+				Description: msg.Description,
+				File:        wf.Path,
+				Remediation: msg.Fix,
+			})
+		}
+	}
+	return findings
+}
+
 func evaluateAllowedActionsPolicyRule(facts *ScanFacts) []Finding {
 	findings := make([]Finding, 0)
 	findings = appendSettingsAccessFinding(findings, facts)
+
+	if undetermined := undeterminedFindingFor(facts, ruleNameAllowedActionsPolicy, settingAllowedActions); undetermined != nil {
+		return append(findings, *undetermined)
+	}
 
 	permissions := facts.ActionsSettings.Permissions
 	if !actionsSettingsEnabled(facts) || permissions.AllowedActions == nil {
@@ -622,6 +878,10 @@ func evaluateDefaultWorkflowPermissionsRule(facts *ScanFacts) []Finding {
 	findings := make([]Finding, 0)
 	findings = appendSettingsAccessFinding(findings, facts)
 
+	if undetermined := undeterminedFindingFor(facts, ruleNameDefaultWorkflowPermissions, settingWorkflowPermissions); undetermined != nil {
+		return append(findings, *undetermined)
+	}
+
 	perms := facts.ActionsSettings.DefaultWorkflowPermissions
 	if !actionsSettingsEnabled(facts) || perms == nil {
 		return findings
@@ -645,6 +905,10 @@ func evaluateActionsCanApprovePRsRule(facts *ScanFacts) []Finding {
 	findings := make([]Finding, 0)
 	findings = appendSettingsAccessFinding(findings, facts)
 
+	if undetermined := undeterminedFindingFor(facts, ruleNameActionsCanApprovePRs, settingWorkflowPermissions); undetermined != nil {
+		return append(findings, *undetermined)
+	}
+
 	perms := facts.ActionsSettings.DefaultWorkflowPermissions
 	if !actionsSettingsEnabled(facts) || perms == nil || perms.CanApprovePullRequestReviews == nil || !*perms.CanApprovePullRequestReviews {
 		return findings
@@ -666,6 +930,15 @@ func evaluateForkPRContributorApprovalRule(facts *ScanFacts) []Finding {
 	findings := make([]Finding, 0)
 	findings = appendSettingsAccessFinding(findings, facts)
 
+	// Nothing to flag where the control does not exist.
+	if facts.ActionsSettings.ForkPRApprovalNotApplicable {
+		return findings
+	}
+
+	if undetermined := undeterminedFindingFor(facts, ruleNameForkPRContributorApproval, settingForkPRApproval); undetermined != nil {
+		return append(findings, *undetermined)
+	}
+
 	policy := facts.ActionsSettings.ForkPRContributorApproval
 	if !actionsSettingsEnabled(facts) || policy == nil || policy.ApprovalPolicy == forkPRApprovalAllExternal {
 		return findings
@@ -683,6 +956,39 @@ func evaluateForkPRContributorApprovalRule(facts *ScanFacts) []Finding {
 	return findings
 }
 
+// evaluateSHAPinningRequiredRule checks the repository setting that makes SHA
+// pinning an enforced rule rather than a convention. It rides in the same
+// /actions/permissions response the allowed-actions rule reads, so it costs no
+// additional API call. Complements action-version-pinning: that rule proves the
+// files are pinned today, this setting stops an unpinned reference running
+// tomorrow.
+func evaluateSHAPinningRequiredRule(facts *ScanFacts) []Finding {
+	findings := make([]Finding, 0)
+	findings = appendSettingsAccessFinding(findings, facts)
+
+	if undetermined := undeterminedFindingFor(facts, ruleNameSHAPinningRequired, settingSHAPinning); undetermined != nil {
+		return append(findings, *undetermined)
+	}
+
+	permissions := facts.ActionsSettings.Permissions
+	if !actionsSettingsEnabled(facts) || permissions.SHAPinningRequired == nil {
+		return findings
+	}
+
+	if !*permissions.SHAPinningRequired {
+		msg := ruleMessage(ruleNameSHAPinningRequired, "not-required", nil)
+		findings = append(findings, Finding{
+			ID:          findingIDSHAPinningNotRequired,
+			Severity:    SeverityMedium,
+			Title:       msg.Title,
+			Description: msg.Description,
+			Remediation: msg.Fix,
+		})
+	}
+
+	return findings
+}
+
 func evaluateUpdateToolConfigurationRule(facts *ScanFacts) []Finding {
 	return evaluateUpdateToolConfigurationFacts(facts)
 }
@@ -696,12 +1002,28 @@ func evaluateUpdateToolActionsPinningRule(facts *ScanFacts) []Finding {
 }
 
 func applyRuleConfig(findings []Finding, r rule, cfg *Config) []Finding {
+	// Only a user's explicit severity override replaces what a finding chose for
+	// itself. Stamping the rule's default severity onto every finding discarded
+	// the deliberate `info` on the access and "could not determine" findings, so
+	// a check that merely could not be evaluated was reported at the full
+	// severity of the rule it belongs to — a coverage hole rendered as a
+	// high-severity vulnerability.
+	override := ""
+	if cfg != nil {
+		if s := normalizeSeverity(cfg.severityOverride(r.Name)); isValidSeverity(s) {
+			override = s
+		}
+	}
+
 	for i := range findings {
 		findings[i].Rule = r.Name
 		findings[i].Category = r.Category
 		findings[i].DocURL = r.DocURL()
-		if override := effectiveRuleSeverity(r, cfg); override != "" {
+		switch {
+		case override != "":
 			findings[i].Severity = override
+		case findings[i].Severity == "":
+			findings[i].Severity = r.Severity
 		}
 	}
 	return findings

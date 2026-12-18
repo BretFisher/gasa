@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v90/github"
 	"golang.org/x/sync/errgroup"
 	"gopkg.in/yaml.v3"
 )
@@ -158,8 +159,30 @@ func parseAndAddWorkflowFile(ctx context.Context, file *github.RepositoryContent
 		if dbg != nil {
 			dbg(repoFull, "workflow parsed OK: "+*file.Path)
 		}
-	} else if dbg != nil {
-		dbg(repoFull, "workflow parse error "+*file.Path+": "+err.Error())
+		// Parses as YAML but defines no jobs, so it is not a workflow GitHub
+		// would ever run — usually a stray config file sitting in
+		// .github/workflows. The workflow rules cannot say anything meaningful
+		// about it, so record it rather than let it drop out of the report
+		// unmentioned.
+		if len(workflow.Jobs) == 0 {
+			c.addWarning("workflow "+*file.Path, "defines no jobs — not a runnable workflow, so workflow rules were not applied")
+			if dbg != nil {
+				dbg(repoFull, "workflow has no jobs: "+*file.Path)
+			}
+		}
+	} else {
+		// Every workflow rule skips files it could not parse. Left unrecorded,
+		// a repository whose workflows all fail to parse produces zero findings
+		// and reads as a clean bill of health for files nobody actually checked.
+		// The parse error used to appear only under --debug.
+		//
+		// GitHub will not run a workflow it cannot parse either, so this is
+		// usually a broken file rather than a hidden risk — but "we could not
+		// look" must never render as "we looked and it was fine".
+		c.addWarning("workflow "+*file.Path, "could not be parsed as YAML: "+err.Error())
+		if dbg != nil {
+			dbg(repoFull, "workflow parse error "+*file.Path+": "+err.Error())
+		}
 	}
 
 	return fact, true
@@ -183,11 +206,58 @@ func hasDangerousTrigger(on interface{}) bool {
 	return false
 }
 
-// ActionRef holds information about an action reference
+// ActionRef holds information about an action reference. reusable marks a
+// reusable workflow call (jobs.<id>.uses) as opposed to a step action.
 type ActionRef struct {
-	name    string
-	version string
-	line    int
+	name     string
+	version  string
+	line     int
+	reusable bool
+}
+
+// checkoutSafeMajor is the first actions/checkout major release that refuses
+// to fetch fork pull request code in pull_request_target and workflow_run
+// workflows by default (June 2026). Earlier version tags predate that
+// guardrail, so a pull_request_target workflow using one is graded a level
+// more severe.
+const checkoutSafeMajor = 7
+
+// versionTagMajorRegex extracts the major number from a version-tag-shaped ref
+// such as v4, 4, v4.1.1, or v4-beta. Refs that do not look like version tags
+// (branches, full SHAs) carry no version information and never match.
+var versionTagMajorRegex = regexp.MustCompile(`^v?(\d+)([.-].*)?$`)
+
+// outdatedCheckoutRef returns the first actions/checkout reference in the
+// workflow whose version tag predates the v7 fork-checkout protection, walking
+// jobs in sorted-name order so the answer is deterministic. Refs that are not
+// version tags — a full SHA, a branch — neither escalate nor clear: they carry
+// no version information, and treating "unknown" as "old" would punish the SHA
+// pinning every other rule asks for.
+func outdatedCheckoutRef(workflow *WorkflowFile) (string, bool) {
+	if workflow == nil {
+		return "", false
+	}
+	jobNames := make([]string, 0, len(workflow.Jobs))
+	for name := range workflow.Jobs {
+		jobNames = append(jobNames, name)
+	}
+	sort.Strings(jobNames)
+	for _, name := range jobNames {
+		for _, step := range workflow.Jobs[name].Steps {
+			action, ok := parseActionRef(step.Uses)
+			if !ok || !strings.EqualFold(action.name, "actions/checkout") {
+				continue
+			}
+			m := versionTagMajorRegex.FindStringSubmatch(action.version)
+			if m == nil {
+				continue
+			}
+			if major, err := strconv.Atoi(m[1]); err == nil && major < checkoutSafeMajor {
+				return action.version, true
+			}
+		}
+	}
+	return "", false
 }
 
 func findUnpinnedActionsInWorkflow(workflow *WorkflowFile, content string) []ActionRef {
@@ -205,6 +275,7 @@ func findUnpinnedActionsInWorkflow(workflow *WorkflowFile, content string) []Act
 		job := workflow.Jobs[name]
 		if action, ok := parseActionRef(job.Uses); ok && !isSHA(action.version) {
 			action.line = findUsesLine(content, job.Uses)
+			action.reusable = true
 			unpinned = append(unpinned, action)
 		}
 		for _, step := range job.Steps {
@@ -276,12 +347,24 @@ func findUnpinnedActions(content string) []ActionRef {
 					name:    actionName,
 					version: version,
 					line:    lineNum + 1,
+					// The regex fallback has no job/step structure to lean
+					// on, but a reusable workflow ref always embeds its
+					// workflow path.
+					reusable: strings.Contains(actionName, "/.github/workflows/"),
 				})
 			}
 		}
 	}
 
 	return unpinned
+}
+
+// isVersionTagRef reports whether a mutable ref looks like a version tag (v4,
+// 4, v4.1.1, v2-beta) rather than a branch. Used to grade same-owner refs: a
+// version tag moves only when the owner publishes a release, while a branch
+// moves on every push.
+func isVersionTagRef(ref string) bool {
+	return versionTagMajorRegex.MatchString(ref)
 }
 
 // isSHA checks if a string is a full SHA-1 or SHA-256 object ID.
@@ -340,4 +423,52 @@ func sanitizeID(s string) string {
 	s = strings.ReplaceAll(s, "/", "-")
 	s = strings.ReplaceAll(s, "@", "-")
 	return s
+}
+
+// writeAllGrant records one place a workflow granted write-all: the workflow
+// level (job == "") or a named job.
+type writeAllGrant struct {
+	job   string
+	where string
+}
+
+// findingID keeps write-all findings unique per grant site, so a workflow-level
+// grant and a job-level grant in the same file never collide in dedupe.
+func (g writeAllGrant) findingID(path string) string {
+	if g.job == "" {
+		return "write-all-" + path
+	}
+	return "write-all-" + path + "-" + sanitizeID(g.job)
+}
+
+// writeAllGrants returns every write-all permission grant in the workflow, in
+// deterministic order: the workflow level first, then jobs sorted by name (job
+// iteration order is a map walk otherwise, and findings ordering must be
+// stable).
+func writeAllGrants(workflow *WorkflowFile) []writeAllGrant {
+	var grants []writeAllGrant
+	if isWriteAll(workflow.Permissions) {
+		grants = append(grants, writeAllGrant{where: "at the workflow level"})
+	}
+
+	jobNames := make([]string, 0, len(workflow.Jobs))
+	for name := range workflow.Jobs {
+		jobNames = append(jobNames, name)
+	}
+	sort.Strings(jobNames)
+	for _, name := range jobNames {
+		if isWriteAll(workflow.Jobs[name].Permissions) {
+			grants = append(grants, writeAllGrant{job: name, where: fmt.Sprintf("on job %q", name)})
+		}
+	}
+	return grants
+}
+
+// isWriteAll reports whether a permissions value is the literal write-all
+// grant. Only the scalar form exists — `permissions: write-all` — so a map
+// value can never match. read-all is deliberately not matched: it grants no
+// write access.
+func isWriteAll(permissions interface{}) bool {
+	s, ok := permissions.(string)
+	return ok && s == "write-all"
 }

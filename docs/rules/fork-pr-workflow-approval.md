@@ -23,6 +23,11 @@ messages:
     description: >-
       GitHub Actions are disabled for this repository, so fork pull request
       workflows cannot run.
+  pass-not-applicable:
+    title: Fork pull request workflow approval does not apply to this repository
+    description: >-
+      GitHub does not offer this setting for private repositories, so there is no
+      fork pull request approval policy to weaken.
   pass-all-external:
     title: Fork pull request workflows require full external approval
     description: >-
@@ -56,7 +61,9 @@ Behavior:
 
 - if the value is anything other than `all_external_contributors`, it creates a high finding
 - if the value is `all_external_contributors`, it treats that as the desired setting
-- if GitHub returns `403` or `404`, the scanner silently skips this sub-check
+- if GitHub returns `403` or `404`, the value cannot be read and the rule reports an
+  informational `undetermined-*` finding rather than staying silent — an unreadable
+  setting is unknown, not clean
 - if the repository Actions settings endpoint itself cannot be read, the CLI can return an informational `settings-check-unavailable` or `settings-check-failed` finding for this rule
 
 This rule uses the repository Actions settings API, so full scans need fine-grained `Administration: Read` repository permission, or classic PAT `repo`.

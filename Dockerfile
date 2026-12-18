@@ -1,4 +1,4 @@
-FROM cgr.dev/chainguard/go:latest@sha256:a7a71c2ce8976f1eed99a8ae83ec6814d25b736b7c75871e300d723bcad43a32 AS build
+FROM cgr.dev/chainguard/go:latest@sha256:694c79dc301a249df5f2541aff2d82718d4ef3ff36bfa8a9eaee55ecadd40d16 AS build
 
 WORKDIR /src
 
@@ -10,7 +10,7 @@ COPY . ./
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) \
     go build -trimpath -ldflags="-s -w" -o /out/gasa .
 
-FROM cgr.dev/chainguard/static:latest@sha256:77d8b8925dc27970ec2f48243f44c7a260d52c49cd778288e4ee97566e0cb75b
+FROM cgr.dev/chainguard/static:latest@sha256:f68e3a8244c7d0f4cd56635aaff8e6a533cf6cc3850d8fb339567a5782d6a0b0
 
 # chainguard/static already ships CA certificates and a nonroot user (65532)
 COPY --from=build /out/gasa /gasa

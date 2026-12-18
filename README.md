@@ -1,6 +1,6 @@
 # GitHub Actions Security Assessment
 
-Gasa (gas-ah) is a CLI tool that scans GitHub repositories for Actions security-related misconfigurations. It checks your workflows, repo settings, and dependency tooling against recommended security practices and tells you exactly what to fix.
+Gasa (gas-ah) is a command-line tool that scans GitHub repositories for Actions security-related misconfigurations. It checks your workflows, repo settings, and dependency tooling against recommended security practices and tells you exactly what to fix.
 
 **This tool compliments existing linters and scanners like
 [actionlint](https://github.com/rhysd/actionlint),
@@ -11,11 +11,11 @@ another, and combines that with checking repository settings that those scanners
 don't cover.** It's most useful when run by repository maintainers with at least
 read-only admin access.
 
-**You can scan single repositories or entire users and orgs.** You can control which rules it runs and the type of output (table, json, or html). Rules have docs and remediation help.
+**You can scan single repositories or entire users and orgs.** You can control which rules it runs and the type of output (`table`, `json`, or `html`). Rules have docs and remediation help.
 
-You can use it as a downloadable CLI or a container. It can do a partial check on a 3rd-party public repository, but for a full settings check it'll need at least read-only admin access, which if your local `gh` cli is logged in, it'll use that to check your repository settings.
+You can use it as a downloadable CLI or a container. It can do a partial check on a third-party public repository, but for a full settings check it'll need at least read-only admin access, which if your local `gh` cli is logged in, it'll use that to check your repository settings.
 
-**Gasa is only concerned with GitHub Actions security best practices, and goes beyond the workflow yaml to help repo owners, particularly open source maintainers, validate that their workflows, settings, and Dependabot/Renovate configs are providing a safe Actions environment.
+**Gasa is only concerned with GitHub Actions security best practices, and goes beyond the workflow YAML to help repo owners, particularly open source maintainers, validate that their workflows, settings, and Dependabot/Renovate configs are providing a safe Actions environment.
 
 > [!WARNING]
 > **Don't run `gasa` as a GitHub Actions workflow on a public repo** — the admin settings findings report would be public, which is likely the last thing you want for a security report. A future feature will report findings to the GitHub Security tab to keep them private.
@@ -57,6 +57,8 @@ docker run --rm ghcr.io/bretfisher/gasa:latest run bretfisher/gasa
 docker run --rm -e GITHUB_TOKEN ghcr.io/bretfisher/gasa:latest run myorg/myrepo
 ```
 
+Pin a version with a tag like `ghcr.io/bretfisher/gasa:0.3.0` (or a major like `v0`) instead of `latest`.
+
 ### Pre-built binary download
 
 Download a release archive for your OS/arch from the [Releases page](https://github.com/bretfisher/gasa/releases/latest), extract it, and move `gasa` onto your `PATH`.
@@ -94,6 +96,7 @@ See [Build](#build) below for development commands.
 |------|-------|-------------|
 | `--token-stdin` | global | Read GitHub token from stdin |
 | `--config`, `-c` | global | Path to a `gasa` YAML config file |
+| `--no-config` | global | Ignore all config files, including an auto-discovered `.gasa.yml`/`.gasa.yaml` (mutually exclusive with `--config`) |
 | `--format` | global | Output format: `table`, `json`, or `html` |
 | `--timeout` | global | Maximum time for each repo scan or repo-listing call (default `1m`, e.g. `30s`, `2m`) |
 | `--debug` | global | Print single-line diagnostic debug output to stderr while scanning |
@@ -104,7 +107,7 @@ See [Build](#build) below for development commands.
 | `--output` | `batch` | Write the report to this file path (required for `--format html`; optional for `--format json`, which defaults to stdout) |
 | `--concurrency` | `batch` | Number of repos to scan in parallel (default `5`) |
 | `--include-archived` | `batch` | Include archived repos when scanning a whole user or org (skipped by default) |
-| `--input` | `batch` | Path to a file with one `owner/repo` per line (`#` comments and blank lines ignored) |
+| `--input` | `batch` | Path to a file with one `owner/repo` per line (`#` comments and empty lines ignored) |
 
 ### Authentication
 
@@ -194,7 +197,7 @@ Batch mode is the fastest way to assess many repositories at once and roll the r
 |-------|---------|----------|
 | User or org name | `gasa batch bretfisher` | Fetches all of that account's repos (auto-detects user vs org), most-recently-pushed first |
 | Explicit list | `gasa batch owner/repo1,owner/repo2` | Scans only the comma-separated repos |
-| File (`--input`) | `gasa batch --input repos.txt` | Reads one `owner/repo` per line; `#` comments and blank lines are ignored |
+| File (`--input`) | `gasa batch --input repos.txt` | Reads one `owner/repo` per line; `#` comments and empty lines are ignored |
 
 Output depends on `--format`:
 
@@ -244,6 +247,20 @@ All of `run`'s rule filters (`--rule`, `--category`, `--severity`, `--success`),
 
 A sample config is available at `.gasa.sample.yaml`. It is not auto-loaded.
 
+Config resolution precedence, highest first:
+
+1. `--no-config` — use no config at all, not even an auto-discovered one
+2. `--config PATH` — load exactly that file, and error if it is missing
+3. auto-discovery of `.gasa.yml` / `.gasa.yaml` in the current directory
+
+`--no-config` is the flag to reach for when you need a scan to run the complete built-in rule set regardless of what config happens to sit in the working directory — comparing two repos, reproducing someone else's report, or asserting rule behavior in tests. Without it, a local `exclude:` list silently shrinks the rule set and the scan looks clean because the rule never ran:
+
+```bash
+gasa run --no-config --success myorg/myrepo
+```
+
+The scan header prints `Config: disabled (--no-config)` so an ignored config is visibly distinct from no config at all.
+
 Current config support includes:
 
 - rule include and exclude lists
@@ -270,7 +287,8 @@ rules:
 
 rule_options:
   workflows/action-version-pinning:
-    ignore_same_owner: true
+    ignore_same_owner_actions: true
+    ignore_same_owner_reusable_workflows: true
   updates/update-tool-configuration:
     require_workflows: true
 
@@ -362,16 +380,18 @@ The scanner runs the following checks against each repository. Findings are rate
 
 | Check | Category | Severity | What it fixes |
 |-------|----------|----------|-----------------|
-| [Pull Request Target](docs/rules/pull-request-target.md) | Workflows | Critical | `pull_request_target`, which should never be used in a public repo and is highly discouraged in a private repo |
-| [Action Version Pinning](docs/rules/action-version-pinning.md) | Workflows | High | Actions referenced by tag (`@v4`) or branch (`@main`) instead of commit SHA |
+| [Pull Request Target](docs/rules/pull-request-target.md) | Workflows | Critical | `pull_request_target`, graded by who can reach it: critical on a public repo, down to low when external PR creation is blocked and (on private repos) fork PRs cannot run workflows; +1 level when checkout predates the v7 fork-checkout protection |
+| [Action Version Pinning](docs/rules/action-version-pinning.md) | Workflows | High | Actions referenced by tag (`@v4`) or branch (`@main`) instead of commit SHA; same-owner refs grade lower (low for version tags, medium for branches) and can be ignored per kind via config |
 | [Workflow Permissions](docs/rules/workflow-permissions.md) | Workflows | High | Workflows without an explicit `permissions` block, inheriting overly broad defaults |
+| [Write-All Workflow Permissions](docs/rules/write-all-permissions.md) | Workflows | High | Workflows granting `write-all`, the broadest possible `GITHUB_TOKEN` grant |
 | [Default Workflow Permissions](docs/rules/default-workflow-permissions.md) | Settings | High | Repository default `GITHUB_TOKEN` set to read-write instead of read-only |
 | [Allowed Actions Policy](docs/rules/allowed-actions-policy.md) | Settings | Medium | Repository allows all actions to run instead of restricting to trusted sources |
 | [Actions Can Approve PRs](docs/rules/actions-can-approve-prs.md) | Settings | Medium | Workflows can create and approve pull request reviews, bypassing required reviews |
 | [Fork PR Workflow Approval](docs/rules/fork-pr-workflow-approval.md) | Settings | High | External contributors can trigger fork PR workflows without maintainer approval |
+| [SHA Pinning Required](docs/rules/sha-pinning-required.md) | Settings | Medium | Repository does not enforce full-length commit SHA pinning for actions |
 | [Update Tool Configuration](docs/rules/update-tool-configuration.md) | Updates | Medium | No Dependabot or Renovate config, invalid config, or missing `github-actions` coverage |
 | [Update Tool GitHub Actions Cooldown](docs/rules/update-tool-actions-cooldown.md) | Updates | Low | Neither Dependabot nor Renovate sets a cooldown delay for `github-actions` updates |
-| [Renovate GitHub Actions Pinning](docs/rules/update-tool-actions-pinning.md) | Updates | Medium | Renovate is not configured to pin actions to immutable commit SHAs (Dependabot has no equivalent option) |
+| [Update Tool GitHub Actions Pinning](docs/rules/update-tool-actions-pinning.md) | Updates | Medium | No update tool will keep action commit SHAs current — Renovate without digest pinning and no Dependabot `github-actions` entry |
 
 ## Build
 
@@ -392,3 +412,36 @@ make lint-md # markdownlint (all *.md)
 make fmt
 make deps
 ```
+
+### End-to-end test fixtures
+
+Alongside the unit suite, `gasa` is tested against three real GitHub repositories, because
+mocked API responses cannot catch GitHub changing its own behaviour:
+
+| Repository | Role |
+|---|---|
+| [`gasa-pass`](https://github.com/bretfisher/gasa-pass) | Known-good. Every rule passes, so it doubles as a reference to copy from |
+| [`gasa-fail`](https://github.com/bretfisher/gasa-fail) | Known-bad. Fails every rule it structurally can |
+| `gasa-fail-private` | Private. Covers the two update-tool rules that cannot fail in `gasa-fail`, and private-repo settings behaviour |
+
+Those repositories are **inputs to a test**, so if they drift the test lies while still passing.
+Their content and Actions settings are declared under `testdata/e2e/fixtures/` and reconciled
+with:
+
+```bash
+make fixtures-verify   # read-only: does the live state match the checkout?
+make fixtures-apply    # push the checkout back over the repositories (admin token)
+make fixtures-capture  # record live state into the checkout, then review the diff
+```
+
+`fixtures-verify` is the only one that runs in CI, and the only one its read-only token can
+perform. `fixtures-apply` is additive — it never deletes repository files.
+
+A fixture may declare `unmanaged` paths it deliberately does not own, which `apply` leaves
+alone and `verify` ignores. `gasa-pass` uses this for a workflow compiled by other tooling,
+so an upstream regeneration is not reported as fixture drift.
+
+Two rules cannot both fail in the same repository, which is why there are two "fail" fixtures:
+`update-tool-configuration` fires only when **no** tool covers the `github-actions` ecosystem,
+while `update-tool-actions-cooldown` fires only when a tool **does** cover it without a
+cooldown. Those conditions are exact complements.

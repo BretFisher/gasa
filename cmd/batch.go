@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/bretfisher/gasa/internal/scanner"
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v90/github"
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
 )
@@ -59,6 +59,7 @@ type batchCommandOptions struct {
 	Timeout         time.Duration
 	TokenStdin      bool
 	ConfigPath      string
+	NoConfig        bool
 }
 
 type batchRequest struct {
@@ -76,6 +77,7 @@ type batchRequest struct {
 	Timeout         time.Duration
 	TokenStdin      bool
 	ConfigPath      string
+	NoConfig        bool
 }
 
 var batchCmd = &cobra.Command{
@@ -138,6 +140,7 @@ func runBatch(cmd *cobra.Command, args []string) error {
 		Timeout:         flagTimeout,
 		TokenStdin:      flagTokenStdin,
 		ConfigPath:      flagConfig,
+		NoConfig:        flagNoConfig,
 	})
 	if err != nil {
 		return err
@@ -156,14 +159,7 @@ func runBatch(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load config
-	var cfg *scanner.Config
-	var loadedConfigPath string
-	if req.ConfigPath != "" {
-		cfg, err = scanner.LoadConfig(req.ConfigPath)
-		loadedConfigPath = req.ConfigPath
-	} else {
-		cfg, loadedConfigPath, err = scanner.LoadConfigFromDir(".")
-	}
+	cfg, loadedConfigPath, err := resolveScanConfig(req.ConfigPath, req.NoConfig, ".")
 	if err != nil {
 		return err
 	}
@@ -269,6 +265,7 @@ func buildBatchRequest(args []string, opts batchCommandOptions) (batchRequest, e
 		Timeout:         opts.Timeout,
 		TokenStdin:      opts.TokenStdin,
 		ConfigPath:      opts.ConfigPath,
+		NoConfig:        opts.NoConfig,
 	}, nil
 }
 
@@ -281,7 +278,7 @@ func printIncompleteSummary(results []batchRepoResult) {
 	if repos == 0 {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "\n⚠ %d repositor%s had %d incomplete check(s); findings may be partial. Re-scan affected repos or raise --timeout.\n",
+	fmt.Fprintf(os.Stderr, "\n⚠ %d %s had %d incomplete check(s); findings may be partial. Re-scan affected repos or raise --timeout.\n",
 		repos, pluralRepos(repos), checks)
 }
 
@@ -298,11 +295,15 @@ func countIncomplete(results []batchRepoResult) (repos, checks int) {
 	return repos, checks
 }
 
+// pluralRepos returns the whole noun rather than just its plural suffix.
+// Previously the caller emitted the stem inline and this returned only the
+// ending, which left a truncated word in the source that spell checkers
+// reasonably flagged as a typo.
 func pluralRepos(n int) string {
 	if n == 1 {
-		return "y"
+		return "repository"
 	}
-	return "ies"
+	return "repositories"
 }
 
 // runBatchScans executes scans concurrently and returns ordered results.
