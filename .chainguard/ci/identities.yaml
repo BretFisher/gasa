@@ -1,0 +1,21 @@
+# Trust rings and build cache pools for Chainguard Checks.
+# Checks reads this file only from the default branch, so a pull request
+# cannot change its own trust or which cache it reads and writes.
+version: 1
+trust:
+  groups:
+    maintainers:
+      github: {user: {BretFisher: 792287}}
+    bots:
+      github: {app: {dependabot: 49699333}}
+  subrings:
+    trusted:
+      authors: [maintainers, bots]
+  github_token: 1.trusted
+  cache:
+    trunk:
+      rings: [2]          # runs after merge to main
+    trusted:
+      rings: [1.trusted]  # maintainer and Dependabot pull requests
+      seed: trunk         # start from a read-only copy of main's cache
+identities: {}
