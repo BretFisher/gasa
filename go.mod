@@ -1,6 +1,6 @@
 module github.com/bretfisher/gasa
 
-go 1.26.3
+go 1.27.5
 
 require (
 	charm.land/lipgloss/v2 v2.1.1
@@ -14,7 +14,7 @@ require (
 )
 
 require (
-	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94 // indirect
+	github.com/charmbracelet/ultraviolet v0.0.0-20261216112014-4a8c41abade1 // indirect
 	github.com/charmbracelet/x/ansi v0.12.1 // indirect
 	github.com/charmbracelet/x/termios v0.1.1 // indirect
 	github.com/charmbracelet/x/windows v0.2.2 // indirect

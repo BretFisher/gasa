@@ -41,7 +41,7 @@ Avoid expanding into unrelated tooling or broad platform scanning unless explici
 
 ### Tech Stack
 
-- **Go 1.26+**
+- **Go 1.27+**
 - **google/go-github/v84**
 - **yaml.v3**
 - **spf13/cobra** (CLI framework)
