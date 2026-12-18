@@ -1,4 +1,4 @@
-FROM cgr.dev/chainguard/go:latest@sha256:694c79dc301a249df5f2541aff2d82718d4ef3ff36bfa8a9eaee55ecadd40d16 AS build
+FROM cgr.dev/chainguard/go:latest@sha256:b1a98d21d651e3dd0befbb97d467ead2854309e6abba271d6d71af303cc6fea1 AS build
 
 WORKDIR /src
 

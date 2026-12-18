@@ -1,0 +1,4 @@
+# Just curl, for the deliberate egress demo.
+version: 1
+environment:
+  packages: [curl]

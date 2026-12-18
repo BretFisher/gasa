@@ -65,7 +65,7 @@ Download a release archive for your OS/arch from the [Releases page](https://git
 
 ### Build from source
 
-Requires [Go](https://go.dev/dl/) 1.26+.
+Requires [Go](https://go.dev/dl/) 1.27+.
 
 ```bash
 # install the latest tagged release straight from the module

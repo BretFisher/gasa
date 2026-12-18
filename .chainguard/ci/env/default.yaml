@@ -2,7 +2,9 @@
 version: 1
 environment:
   packages:
-    - go-1.27 # go.mod needs 1.27.5; pulls in gcc + glibc-dev, so -race (cgo) works
+    - go-1.27 # go.mod needs 1.27.5
+    - gcc # go test -race needs cgo; without a C compiler Go sets CGO_ENABLED=0
+    - glibc-dev # C headers for cgo
     - git # go build stamps VCS info from /work's .git
   vars:
     TMPDIR: /var/tmp # /tmp is RAM-backed in the VM
