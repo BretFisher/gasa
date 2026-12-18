@@ -35,7 +35,7 @@ jobs:
       - name: Checkout
         # persist-credentials required: this job pushes the release tag via `git push origin`
         # artipacked ignore lives in .github/zizmor.yml (inline ignores break Dependabot comment updates)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -70,17 +70,17 @@ jobs:
           fi
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: chainguard-actions/actions-setup-go@653fb0ad2513758bae09b6d1e1939a17fe9e5e00 # v7.1.0
         with:
           go-version-file: go.mod
           # disable build caching: this job publishes release artifacts, so a poisoned cache must not feed the build
           cache: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        uses: chainguard-actions/docker-setup-buildx-action@9744db81e7643f97efc7d98e7ce3d11d197f3093 # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        uses: chainguard-actions/docker-login-action@e866ef65062739486ea6d830a9cd5957df29abea # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -99,7 +99,7 @@ jobs:
           git push origin "${VERSION}"
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        uses: chainguard-actions/goreleaser-goreleaser-action@0e236da93b36df8d970858ee54627745eb28fa62 # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
@@ -120,7 +120,7 @@ jobs:
       # Build provenance: verify with `gh attestation verify <file> --repo bretfisher/gasa`.
       # checksums.txt lists every release archive, so one step attests all of them.
       - name: Attest release archives
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        uses: chainguard-actions/actions-attest-build-provenance@e525ec1a4156b85024a67fd8acc21021e8a3c9b6 # v4.2.2
         with:
           subject-checksums: dist/checksums.txt
 
@@ -139,7 +139,7 @@ jobs:
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
 
       - name: Attest container image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        uses: chainguard-actions/actions-attest-build-provenance@e525ec1a4156b85024a67fd8acc21021e8a3c9b6 # v4.2.2
         with:
           subject-name: ghcr.io/bretfisher/gasa
           subject-digest: ${{ steps.image.outputs.digest }}
