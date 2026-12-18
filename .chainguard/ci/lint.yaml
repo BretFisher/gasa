@@ -1,0 +1,28 @@
+# Lint and format. Replaces the Go parts of super-linter.
+version: 1
+
+checks:
+  golangci-lint:
+    description: golangci-lint with the repo's config. Advisory while we compare it to super-linter.
+    environment: lint
+    advisory: true
+    cmd: golangci-lint run -c .github/linters/.golangci.yml ./...
+    when:
+      changed: ["**/*.go", go.mod, go.sum, .github/linters/.golangci.yml]
+    timeout: 10m
+    network:
+      egress: [proxy.golang.org, sum.golang.org]
+      policy: destroy
+
+  gofmt:
+    description: Fail on unformatted Go files and mark each one in the PR diff.
+    when:
+      changed: ["**/*.go"]
+    script: |
+      files=$(git ls-files '*.go' | grep -v '^testdata/' | xargs gofmt -l)
+      for f in $files; do
+        echo "::error file=$f,line=1,title=gofmt::run gofmt -w $f"
+      done
+      test -z "$files"
+    timeout: 2m
+    # no network needed

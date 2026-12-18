@@ -1,0 +1,30 @@
+# Checks that run only when asked for, by PR label.
+version: 1
+
+checks:
+  cover:
+    description: Coverage report in the check summary. Add the label ci/run:cover to run it.
+    when: { requested: true }
+    script: |
+      go test -coverprofile=/var/tmp/cover.out ./...
+      echo "::sandbox-summary::"
+      echo '## Coverage'
+      echo '```'
+      go tool cover -func=/var/tmp/cover.out | tail -n 20
+      echo '```'
+      echo "::end-sandbox-summary::"
+    timeout: 15m
+    network:
+      egress: [proxy.golang.org, sum.golang.org]
+      policy: destroy
+
+  egress-demo:
+    description: Deliberate demo. Calls a host that is not allowed. Add the label ci/run:egress-demo to run it.
+    environment: demo
+    when: { requested: true }
+    advisory: true # never blocks a merge
+    cmd: curl -sS --max-time 10 https://example.com
+    timeout: 2m
+    network:
+      egress: [proxy.golang.org] # anything else destroys the VM
+      policy: destroy

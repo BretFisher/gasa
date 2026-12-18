@@ -1,0 +1,4 @@
+# Environment for Chainguard Workspaces sessions (chainctl develop).
+# Checks runs nothing from this file.
+version: 1
+from: .chainguard/ci/env/lint.yaml # Go 1.27 + golangci-lint, same as the lint checks

@@ -1,0 +1,9 @@
+# Go toolchain plus golangci-lint, for the lint checks only.
+version: 1
+environment:
+  packages: [go-1.27, git, golangci-lint]
+  vars:
+    TMPDIR: /var/tmp
+  caches:
+    gobuild: {}
+    gomod: {}
