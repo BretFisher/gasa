@@ -11,6 +11,10 @@
 #   <!-- markdownlint-disable -->
 #   any violations you want
 #   <!-- markdownlint-restore -->
+#
+# Filename is `.markdown-lint.yml` so super-linter auto-discovers it in
+# .github/linters/ (its default LINTER_RULES_PATH); `make lint-md` points the
+# local markdownlint CLI at this same file so CI and local share one config.
 
 ###############
 # Rules by id #
@@ -35,10 +39,10 @@ MD029: false # Ordered list item prefix
 MD033: false # Allow inline HTML
 MD036: false # Emphasis used instead of a heading
 
-# Table column style, added in markdownlint 0.48.0. The rule docs open with a
-# borderless metadata table (`| | |`) used consistently across all ten pages,
-# which the rule reads as inconsistent cell padding. This is presentation-only
-# with no correctness value, and the existing style is deliberate and uniform.
+# Table column style, added in markdownlint 0.48.0. It flags the compact
+# `|---|---|` delimiter rows used by ordinary GitHub-flavored tables in the
+# README, PLAN.md and rule docs as inconsistent cell padding. GitHub renders
+# them correctly, so the rule is presentation-only churn and stays disabled.
 MD060: false
 
 #################

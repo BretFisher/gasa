@@ -106,12 +106,6 @@ messages:
 
 # Pull Request Target
 
-| | |
-|---|---|
-| **Severity** | Critical |
-| **Rule name** | `workflows/pull-request-target` |
-| **Aliases** | `pull-request-target` |
-
 ## What it checks
 
 Whether any workflow in `.github/workflows/*.yml` or `.github/workflows/*.yaml` uses the `pull_request_target` event.

@@ -5,7 +5,7 @@ title: Update Tool GitHub Actions Cooldown
 category: Updates
 severity: low
 aliases: [update-tool-actions-cooldown, actions-cooldown]
-description: neither Dependabot nor Renovate sets a cooldown delay for github-actions updates, allowing immediate adoption of potentially malicious new releases
+description: neither Dependabot nor Renovate sets a cooldown delay for Github Actions updates, allowing immediate adoption of potentially malicious new releases
 messages:
   missing-cooldown:
     title: Update tool does not set a cooldown for GitHub Actions updates
@@ -16,12 +16,14 @@ messages:
     fix: |-
       Add a cooldown to your update tool configuration.
 
-      Dependabot (.github/dependabot.yml) — add to the github-actions entry:
+      Dependabot — add to the `github-actions` entry:
+        ```yaml
         cooldown:
           default-days: 7
+        ```
 
-      Renovate (renovate.json / .github/renovate.json) — add globally or in a packageRule:
-        { "minimumReleaseAge": "7 days" }
+      Renovate — add globally or in a `packageRule`:
+        `{ "minimumReleaseAge": "7 days" }`
   pass-not-applicable:
     title: No GitHub Actions updates to apply a cooldown to
     description: >-
@@ -36,12 +38,6 @@ messages:
 ---
 
 # Update Tool GitHub Actions Cooldown
-
-| | |
-|---|---|
-| **Severity** | Low |
-| **Rule name** | `updates/update-tool-actions-cooldown` |
-| **Aliases** | `update-tool-actions-cooldown`, `actions-cooldown` |
 
 ## What it checks
 

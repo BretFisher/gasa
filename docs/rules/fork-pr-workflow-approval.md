@@ -37,15 +37,6 @@ messages:
 
 # Fork PR Workflow Approval
 
-| | |
-|---|---|
-| **Severity** | High |
-| **Rule name** | `actions/permissions/fork-pr-contributor-approval` |
-| **Aliases** | `fork-pr-contributor-approval`, `fork-pr-approval` |
-| **Auth required** | Yes |
-| **Minimum fine-grained permission** | `Administration: Read` |
-| **Classic PAT** | `repo` |
-
 ## What it checks
 
 Whether the public-repo setting `Approval for running fork pull request workflows from contributors` is set to `all_external_contributors`.

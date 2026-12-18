@@ -10,13 +10,13 @@ messages:
   unpinned:
     title: "Unpinned Action: {{.Action}}"
     description: >-
-      This action uses a mutable reference '{{.Ref}}'. Tags and branches can be
+      This action uses a mutable reference `{{.Ref}}`. Tags and branches can be
       moved, potentially introducing malicious code.
-    fix: Pin to a specific commit SHA instead of '{{.Ref}}'.
+    fix: Pin to a specific commit SHA instead of `{{.Ref}}`.
   unpinned-same-owner-version:
     title: "Same-owner {{.Kind}} pinned to a version tag: {{.Action}}"
     description: >-
-      This {{.Kind}} uses the mutable version tag '{{.Ref}}', but it is owned
+      This {{.Kind}} uses the mutable version tag `{{.Ref}}`, but it is owned
       by the same user or org as this repository, and a version tag moves only
       when its owner publishes — so this is graded low rather than high. The
       risk is not zero: same owner is not same repo, and a compromise of that
@@ -31,7 +31,7 @@ messages:
     title: "Same-owner {{.Kind}} pinned to a branch: {{.Action}}"
     description: >-
       This {{.Kind}} is owned by the same user or org as this repository, but
-      it is referenced by '{{.Ref}}', which does not look like a version tag —
+      it is referenced by `{{.Ref}}`, which does not look like a version tag —
       a branch moves on every push. Same owner is not same repo: a compromise
       of that repository runs attacker code in this one on the very next
       commit, with no release step in between.
@@ -48,12 +48,6 @@ messages:
 ---
 
 # Action Version Pinning
-
-| | |
-|---|---|
-| **Severity** | High |
-| **Rule name** | `workflows/action-version-pinning` |
-| **Aliases** | `action-version-pinning`, `action-pinning`, `pinning` |
 
 ## What it checks
 
@@ -175,7 +169,7 @@ file is SHA-pinned, Dependabot and Renovate preserve that style on update PRs.
 |---|---|---|
 | [pinact](https://github.com/suzuki-shunsuke/pinact) | MIT | CLI that pins `uses:` references in workflow and composite action files to commit SHAs. Also supports version updates, version-comment verification, offline checks, and SARIF output. Best fit if you only target GitHub Actions. |
 | [ratchet](https://github.com/sethvargo/ratchet) | Apache-2.0 | CLI that pins (and unpins) versions across CI/CD systems: GitHub Actions, GitLab CI, Circle CI, Google Cloud Build, Drone, Tekton. Best fit if you also need to pin non-GitHub pipelines. |
-| [step-security/secure-repo](https://github.com/step-security/secure-repo) | AGPL-3.0 | Opens hardening PRs against your repo. Pins actions to SHAs and also applies other fixes: minimum `GITHUB_TOKEN` permissions, Harden-Runner, Docker digest pinning, Dependabot config, SAST workflows. Hosted instance at [app.stepsecurity.io/securerepo](https://app.stepsecurity.io/securerepo). |
+| [step-security/secure-repo](https://github.com/step-security/secure-repo) | AGPL-3.0 | Opens hardening PRs against your repository. Pins actions to SHAs and also applies other fixes: minimum `GITHUB_TOKEN` permissions, Harden-Runner, Docker digest pinning, Dependabot config, SAST workflows. Hosted instance at [app.stepsecurity.io/securerepo](https://app.stepsecurity.io/securerepo). |
 
 A practical workflow: run `pinact` or `ratchet` once locally, commit the pinned
 workflows, and let Dependabot/Renovate maintain the SHAs going forward. See

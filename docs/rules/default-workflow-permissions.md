@@ -34,15 +34,6 @@ messages:
 
 # Default Workflow Permissions
 
-| | |
-|---|---|
-| **Severity** | High |
-| **Rule name** | `actions/permissions/workflow/default-workflow-permissions` |
-| **Aliases** | `default-workflow-permissions`, `default-permissions` |
-| **Auth required** | Yes |
-| **Minimum fine-grained permission** | `Administration: Read` |
-| **Classic PAT** | `repo` |
-
 ## What it checks
 
 Whether the repository default `GITHUB_TOKEN` permission level is `read` or `write`.

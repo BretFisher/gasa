@@ -10,24 +10,32 @@ messages:
   not-pinning:
     title: Update tool will not keep GitHub Action commit SHAs current
     description: >-
-      An update tool covers the github-actions ecosystem, but nothing will
+      An update tool covers the `github-actions` ecosystem, but nothing will
       maintain immutable commit SHA pins. Renovate covers actions without digest
-      pinning enabled, and Dependabot has no github-actions entry to preserve
+      pinning enabled, and Dependabot has no `github-actions` entry to preserve
       existing SHA pins. Pinning to a SHA prevents a compromised or re-tagged
       action version from introducing malicious code into your workflows.
     fix: |-
-      Enable digest pinning in Renovate (renovate.json / .github/renovate.json).
+      Enable digest pinning in Renovate.
 
       Top level:
+        ```json
         { "pinDigests": true }
+        ```
 
       Or via preset:
+        ```json
         { "extends": ["helpers:pinGitHubActionDigests"] }
-        { "extends": ["config:best-practices"] }
+        ```
 
-      Or add a github-actions entry to .github/dependabot.yml — Dependabot
-      preserves whatever reference style your workflows already use, so it keeps
-      SHAs current on an already-pinned repository.
+      Or via Renovate's recommended preset, which includes digest pinning:
+        ```json
+        { "extends": ["config:best-practices"] }
+        ```
+
+      Or add a `github-actions` entry to Dependabot — Dependabot preserves
+      whatever reference style your workflows already use, so it keeps SHAs
+      current on an already-pinned repository.
   pass-not-applicable:
     title: No GitHub Action SHAs for an update tool to maintain
     description: >-
@@ -41,12 +49,6 @@ messages:
 ---
 
 # Update Tool GitHub Actions Pinning
-
-| | |
-|---|---|
-| **Severity** | Medium |
-| **Rule name** | `updates/update-tool-actions-pinning` |
-| **Aliases** | `update-tool-actions-pinning`, `actions-pinning` |
 
 ## What it checks
 

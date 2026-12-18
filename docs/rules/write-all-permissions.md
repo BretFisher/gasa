@@ -27,12 +27,6 @@ messages:
 
 # Write-All Workflow Permissions
 
-| | |
-|---|---|
-| **Severity** | High |
-| **Rule name** | `workflows/write-all-permissions` |
-| **Aliases** | `write-all-permissions`, `write-all` |
-
 ## What it checks
 
 Whether any workflow declares `permissions: write-all` — at the workflow level
