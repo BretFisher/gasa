@@ -32,15 +32,6 @@ messages:
 
 # SHA Pinning Required
 
-| | |
-|---|---|
-| **Severity** | Medium |
-| **Rule name** | `actions/permissions/sha-pinning-required` |
-| **Aliases** | `sha-pinning-required`, `sha-pinning` |
-| **Auth required** | Yes |
-| **Minimum fine-grained permission** | `Administration: Read` |
-| **Classic PAT** | `repo` |
-
 ## What it checks
 
 Whether the repository setting **Require actions to be pinned to a full-length
