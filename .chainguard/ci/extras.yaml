@@ -3,7 +3,7 @@ version: 1
 
 checks:
   cover:
-    description: Coverage report in the check summary. Add the label ci/run:cover to run it.
+    description: Coverage report in the check summary. Add the label ci/run:extras/cover to run it.
     when: { requested: true }
     script: |
       go test -coverprofile=/var/tmp/cover.out ./...
@@ -19,10 +19,9 @@ checks:
       policy: destroy
 
   egress-demo:
-    description: Deliberate demo. Calls a host that is not allowed. Add the label ci/run:egress-demo to run it.
+    description: Deliberate demo. Calls a host that is not allowed. Add the label ci/run:extras/egress-demo to run it.
     environment: demo
     when: { requested: true }
-    advisory: true # never blocks a merge
     cmd: curl -sS --max-time 10 https://example.com
     timeout: 2m
     network:

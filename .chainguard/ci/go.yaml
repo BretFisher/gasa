@@ -16,7 +16,7 @@ checks:
 
   test:
     description: Unit tests with the race detector and shuffled order, on both CPU types.
-    cmd: go test -race -shuffle=on ./...
+    cmd: CGO_ENABLED=1 go test -race -shuffle=on ./... # -race needs cgo; Wolfi go defaults cgo off
     trigger: [presubmit, postsubmit] # postsubmit keeps main's test cache warm
     when:
       changed: ["**/*.go", go.mod, go.sum]
